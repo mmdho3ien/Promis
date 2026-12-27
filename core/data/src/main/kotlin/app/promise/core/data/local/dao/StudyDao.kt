@@ -30,6 +30,9 @@ interface StudyDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertBooks(books: List<BookEntity>)
 
+    @Query("SELECT * FROM chapters WHERE isDeleted = 0 ORDER BY bookId ASC, chapterIndex ASC")
+    fun observeAllChapters(): Flow<List<ChapterEntity>>
+
     @Query("SELECT * FROM chapters WHERE bookId = :bookId AND isDeleted = 0 ORDER BY chapterIndex ASC")
     fun observeChaptersForBook(bookId: String): Flow<List<ChapterEntity>>
 

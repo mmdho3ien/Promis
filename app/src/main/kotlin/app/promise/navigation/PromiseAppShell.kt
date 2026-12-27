@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,6 +78,7 @@ fun PromiseAppShell(
         val colors = PromiseTheme.colors
         var selectedTab by rememberSaveable { mutableStateOf(NavTabIcon.TodayFlame) }
         var overlay by rememberSaveable { mutableStateOf(OverlayScreen.None) }
+        var focusTimerTrigger by rememberSaveable { mutableIntStateOf(0) }
         var lastBackPressMs by remember { mutableLongStateOf(0L) }
         var showExitHint by remember { mutableStateOf(false) }
 
@@ -135,10 +137,15 @@ fun PromiseAppShell(
                                 NavTabIcon.TodayFlame -> TodayRoute(
                                     onOpenRoutines = { overlay = OverlayScreen.Routines },
                                     onOpenSettings = { overlay = OverlayScreen.Settings },
-                                    onStartFocus = { selectedTab = NavTabIcon.StudyBook },
+                                    onStartFocus = {
+                                        focusTimerTrigger++
+                                        selectedTab = NavTabIcon.StudyBook
+                                    },
                                 )
 
-                                NavTabIcon.StudyBook -> StudyRoute()
+                                NavTabIcon.StudyBook -> StudyRoute(
+                                    openFocusTimerRequestId = focusTimerTrigger,
+                                )
                                 NavTabIcon.ProjectsTarget -> ProjectsRoute()
                                 NavTabIcon.ProgressTrophy -> ProgressRoute()
                             }

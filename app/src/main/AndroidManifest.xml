@@ -40,5 +40,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name="app.promise.feature.study.timer.StudyFocusTimerService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-initiated study focus timer (Pomodoro and Stopwatch) tracking elapsed study time accurately across screen lock and backgrounding." />
+        </service>
     </application>
 </manifest>

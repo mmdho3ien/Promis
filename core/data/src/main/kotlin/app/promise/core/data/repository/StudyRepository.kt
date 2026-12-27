@@ -62,6 +62,7 @@ sealed interface LogStudySessionResult {
 
 interface StudyRepository {
     fun observeBooks(): Flow<List<Book>>
+    fun observeAllChapters(): Flow<List<Chapter>>
     fun observeChapters(bookId: String): Flow<List<Chapter>>
     fun observeHomeworks(): Flow<List<Homework>>
     fun observeExamsWithReadiness(currentLogicalDate: LocalDate): Flow<List<ExamWithReadiness>>
@@ -73,12 +74,14 @@ interface StudyRepository {
 
     suspend fun createHomework(bookId: String?, subjectName: String, title: String, dueDate: LocalDate?): Homework
     suspend fun toggleHomeworkCompletion(homeworkId: String): GamificationFeedback
+    suspend fun deleteHomework(homeworkId: String): GamificationFeedback
     suspend fun pushHomeworkToToday(homeworkId: String, kind: TaskKind = TaskKind.NOISE): AddTodayTaskResult
 
     suspend fun createExam(bookId: String, title: String, examDate: LocalDate, chapterIds: List<String>): Exam
     suspend fun toggleExamStage(examId: String, chapterId: String, stage: ExamStage): GamificationFeedback
     suspend fun pushExamStageToToday(examId: String, chapterId: String, stage: ExamStage, kind: TaskKind = TaskKind.SIGNAL): AddTodayTaskResult
     suspend fun logExamScore(examId: String, score: Int): GamificationFeedback
+    suspend fun deleteExam(examId: String)
 
     suspend fun logStudySession(
         targetType: StudyTargetType,
@@ -105,6 +108,9 @@ class DefaultStudyRepository @Inject constructor(
 
     override fun observeBooks(): Flow<List<Book>> =
         studyDao.observeBooks().map { list -> list.map { it.toDomain() } }
+
+    override fun observeAllChapters(): Flow<List<Chapter>> =
+        studyDao.observeAllChapters().map { list -> list.map { it.toDomain() } }
 
     override fun observeChapters(bookId: String): Flow<List<Chapter>> =
         studyDao.observeChaptersForBook(bookId).map { list -> list.map { it.toDomain() } }
@@ -280,6 +286,63 @@ class DefaultStudyRepository @Inject constructor(
             }
 
             sideEffects.commitEventsAndProcessSideEffects(previousLedger, events, today, now)
+        }
+
+        syncScheduler.requestImmediateSync()
+        return feedback
+    }
+
+    override suspend fun deleteHomework(homeworkId: String): GamificationFeedback {
+        val today = dayClock.logicalDateAt()
+        val now = dayClock.nowInstant().toEpochMilli()
+
+        val feedback = transactionRunner.runInTransaction {
+            val existing = studyDao.getHomeworkById(homeworkId)
+                ?: return@runInTransaction GamificationFeedback.EMPTY
+            if (existing.isDeleted) return@runInTransaction GamificationFeedback.EMPTY
+
+            val wasCompleted = existing.isCompleted
+            val tombstoned = existing.copy(isDeleted = true, updatedAtEpochMs = now)
+            studyDao.upsertHomework(tombstoned)
+            syncOutboxDao.enqueue(
+                SyncCoordinator.outboxUpsert(
+                    SyncCollections.HOMEWORKS,
+                    tombstoned.id,
+                    PromiseJson.instance.encodeToString(tombstoned),
+                    now,
+                    isDeleted = true,
+                ),
+            )
+
+            // Tombstone any linked Today proxy tasks
+            val syncedToday = todayTaskDao.getByOriginAndSource(TaskOrigin.HOMEWORK.name, homeworkId)
+            for (todayItem in syncedToday) {
+                val tombstonedToday = todayItem.copy(isDeleted = true, updatedAtEpochMs = now)
+                todayTaskDao.upsert(tombstonedToday)
+                syncOutboxDao.enqueue(
+                    SyncCoordinator.outboxUpsert(
+                        SyncCollections.TODAY_TASKS,
+                        tombstonedToday.id,
+                        PromiseJson.instance.encodeToString(tombstonedToday),
+                        now,
+                        isDeleted = true,
+                    ),
+                )
+            }
+
+            if (wasCompleted) {
+                val previousLedger = xpLedgerDao.getAll().map { it.toDomain() }
+                val isSuper = sideEffects.isSuperStreakActiveFor(today)
+                val events = XpLedger.planRevoke(
+                    existingEvents = previousLedger,
+                    referenceId = XpReference.homework(homeworkId),
+                    timestampEpochMs = now,
+                    isSuperStreakActiveAfterRevoke = isSuper,
+                )
+                sideEffects.commitEventsAndProcessSideEffects(previousLedger, events, today, now)
+            } else {
+                GamificationFeedback.EMPTY
+            }
         }
 
         syncScheduler.requestImmediateSync()
@@ -464,6 +527,26 @@ class DefaultStudyRepository @Inject constructor(
 
         syncScheduler.requestImmediateSync()
         return feedback
+    }
+
+    override suspend fun deleteExam(examId: String) {
+        val now = dayClock.nowInstant().toEpochMilli()
+        transactionRunner.runInTransaction {
+            val existing = studyDao.getExamById(examId) ?: return@runInTransaction
+            if (existing.isDeleted) return@runInTransaction
+            val tombstoned = existing.copy(isDeleted = true, updatedAtEpochMs = now)
+            studyDao.upsertExam(tombstoned)
+            syncOutboxDao.enqueue(
+                SyncCoordinator.outboxUpsert(
+                    SyncCollections.EXAMS,
+                    tombstoned.id,
+                    PromiseJson.instance.encodeToString(tombstoned),
+                    now,
+                    isDeleted = true,
+                ),
+            )
+        }
+        syncScheduler.requestImmediateSync()
     }
 
     override suspend fun logStudySession(

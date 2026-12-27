@@ -181,6 +181,11 @@ class FakeStudyDao : StudyDao {
     override suspend fun upsertBook(book: BookEntity) { books.value = books.value + (book.id to book) }
     override suspend fun upsertBooks(books: List<BookEntity>) { this.books.value = this.books.value + books.associateBy { it.id } }
 
+    override fun observeAllChapters(): Flow<List<ChapterEntity>> =
+        chapters.map { m ->
+            m.values.filter { !it.isDeleted }
+                .sortedWith(compareBy<ChapterEntity> { it.bookId }.thenBy { it.chapterIndex })
+        }
     override fun observeChaptersForBook(bookId: String): Flow<List<ChapterEntity>> =
         chapters.map { m -> m.values.filter { it.bookId == bookId && !it.isDeleted }.sortedBy { it.chapterIndex } }
     override suspend fun getChaptersForBook(bookId: String): List<ChapterEntity> =

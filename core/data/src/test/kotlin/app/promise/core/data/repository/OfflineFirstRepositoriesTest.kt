@@ -1,0 +1,365 @@
+package app.promise.core.data.repository
+
+import app.promise.core.data.fakes.FakeDayClock
+import app.promise.core.data.fakes.FakeGamificationStateDao
+import app.promise.core.data.fakes.FakeProjectDao
+import app.promise.core.data.fakes.FakeRoutineDao
+import app.promise.core.data.fakes.FakeStudyDao
+import app.promise.core.data.fakes.FakeSyncOutboxDao
+import app.promise.core.data.fakes.FakeSyncScheduler
+import app.promise.core.data.fakes.FakeTodayTaskDao
+import app.promise.core.data.fakes.FakeXpLedgerDao
+import app.promise.core.data.fakes.ImmediateTransactionRunner
+import app.promise.core.data.local.entity.UserGamificationStateEntity
+import app.promise.core.data.local.mapper.toDomain
+import app.promise.core.data.local.mapper.toEntity
+import app.promise.core.domain.achievement.AchievementCategory
+import app.promise.core.domain.model.DailyStreakTier
+import app.promise.core.domain.model.ExamStage
+import app.promise.core.domain.model.RoutineBucket
+import app.promise.core.domain.model.RoutineMode
+import app.promise.core.domain.model.StreakState
+import app.promise.core.domain.model.StudyOutputTag
+import app.promise.core.domain.model.StudyTargetType
+import app.promise.core.domain.model.TaskKind
+import app.promise.core.domain.quest.ActiveWeeklyQuest
+import app.promise.core.domain.quest.ChestOpenResult
+import app.promise.core.domain.quest.ChestReward
+import app.promise.core.domain.quest.QuestTemplate
+import app.promise.core.domain.quest.WeeklyQuestCycle
+import app.promise.core.domain.rank.RankTier
+import app.promise.core.domain.xp.XpLedger
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.Before
+import org.junit.Test
+import java.time.Instant
+import java.time.LocalDate
+import kotlin.random.Random
+
+class OfflineFirstRepositoriesTest {
+    private lateinit var clock: FakeDayClock
+    private lateinit var todayDao: FakeTodayTaskDao
+    private lateinit var projectDao: FakeProjectDao
+    private lateinit var studyDao: FakeStudyDao
+    private lateinit var routineDao: FakeRoutineDao
+    private lateinit var xpDao: FakeXpLedgerDao
+    private lateinit var stateDao: FakeGamificationStateDao
+    private lateinit var outboxDao: FakeSyncOutboxDao
+    private lateinit var syncScheduler: FakeSyncScheduler
+    private lateinit var sideEffects: GamificationSideEffectProcessor
+
+    private lateinit var todayRepo: DefaultTodayRepository
+    private lateinit var studyRepo: DefaultStudyRepository
+    private lateinit var projectRepo: DefaultProjectRepository
+    private lateinit var routineRepo: DefaultRoutineRepository
+    private lateinit var progressRepo: DefaultProgressRepository
+    private lateinit var prefsRepo: DefaultPreferencesRepository
+
+    private val today = LocalDate.of(2026, 12, 27)
+
+    @Before
+    fun setup() {
+        clock = FakeDayClock(Instant.parse("2026-12-27T12:00:00Z"))
+        todayDao = FakeTodayTaskDao()
+        projectDao = FakeProjectDao()
+        studyDao = FakeStudyDao()
+        routineDao = FakeRoutineDao()
+        xpDao = FakeXpLedgerDao()
+        stateDao = FakeGamificationStateDao()
+        outboxDao = FakeSyncOutboxDao()
+        syncScheduler = FakeSyncScheduler()
+        val tx = ImmediateTransactionRunner()
+
+        sideEffects = GamificationSideEffectProcessor(
+            dayClock = clock,
+            todayTaskDao = todayDao,
+            projectDao = projectDao,
+            studyDao = studyDao,
+            routineDao = routineDao,
+            xpLedgerDao = xpDao,
+            gamificationStateDao = stateDao,
+            syncOutboxDao = outboxDao,
+        )
+
+        todayRepo = DefaultTodayRepository(
+            dayClock = clock,
+            transactionRunner = tx,
+            todayTaskDao = todayDao,
+            projectDao = projectDao,
+            studyDao = studyDao,
+            routineDao = routineDao,
+            xpLedgerDao = xpDao,
+            gamificationStateDao = stateDao,
+            syncOutboxDao = outboxDao,
+            sideEffects = sideEffects,
+            syncScheduler = syncScheduler,
+        )
+
+        studyRepo = DefaultStudyRepository(
+            dayClock = clock,
+            transactionRunner = tx,
+            studyDao = studyDao,
+            todayTaskDao = todayDao,
+            xpLedgerDao = xpDao,
+            gamificationStateDao = stateDao,
+            syncOutboxDao = outboxDao,
+            todayRepository = todayRepo,
+            sideEffects = sideEffects,
+            syncScheduler = syncScheduler,
+        )
+
+        projectRepo = DefaultProjectRepository(
+            dayClock = clock,
+            transactionRunner = tx,
+            projectDao = projectDao,
+            todayTaskDao = todayDao,
+            xpLedgerDao = xpDao,
+            gamificationStateDao = stateDao,
+            syncOutboxDao = outboxDao,
+            todayRepository = todayRepo,
+            sideEffects = sideEffects,
+            syncScheduler = syncScheduler,
+        )
+
+        routineRepo = DefaultRoutineRepository(
+            dayClock = clock,
+            transactionRunner = tx,
+            routineDao = routineDao,
+            xpLedgerDao = xpDao,
+            gamificationStateDao = stateDao,
+            syncOutboxDao = outboxDao,
+            sideEffects = sideEffects,
+            syncScheduler = syncScheduler,
+        )
+
+        progressRepo = DefaultProgressRepository(
+            dayClock = clock,
+            transactionRunner = tx,
+            xpLedgerDao = xpDao,
+            gamificationStateDao = stateDao,
+            syncOutboxDao = outboxDao,
+            sideEffects = sideEffects,
+            syncScheduler = syncScheduler,
+        )
+
+        prefsRepo = DefaultPreferencesRepository(
+            dayClock = clock,
+            transactionRunner = tx,
+            gamificationStateDao = stateDao,
+            syncOutboxDao = outboxDao,
+            syncScheduler = syncScheduler,
+        )
+    }
+
+    @Test
+    fun `TodayRepository enforces 3-slot Signal cap even when completed and revokes XP on delete`() = runTest {
+        val s1 = (todayRepo.addTask(today, "Signal 1", TaskKind.SIGNAL) as AddTodayTaskResult.Added).task
+        val s2 = (todayRepo.addTask(today, "Signal 2", TaskKind.SIGNAL) as AddTodayTaskResult.Added).task
+        val s3 = (todayRepo.addTask(today, "Signal 3", TaskKind.SIGNAL) as AddTodayTaskResult.Added).task
+
+        // Complete all 3 Signals -> +240 XP, still 3/3 slots occupied!
+        todayRepo.toggleTaskCompletion(s1.id)
+        todayRepo.toggleTaskCompletion(s2.id)
+        todayRepo.toggleTaskCompletion(s3.id)
+
+        assertThat(todayRepo.addTask(today, "Signal 4", TaskKind.SIGNAL))
+            .isEqualTo(AddTodayTaskResult.SignalSlotsFull(3, 3))
+        assertThat(XpLedger.totalXp(xpDao.getAll().map { it.toDomain() })).isEqualTo(240)
+
+        // Delete completed Signal 3 -> frees slot AND immediately revokes 80 XP!
+        val deleted = todayRepo.deleteTask(s3.id)!!
+        assertThat(deleted.freedSignalSlot).isTrue()
+        assertThat(deleted.feedback.xpDelta).isEqualTo(-80)
+        assertThat(deleted.feedback.newTotalXp).isEqualTo(160)
+
+        // Now a replacement Signal fits!
+        assertThat(todayRepo.addTask(today, "Replacement Signal", TaskKind.SIGNAL))
+            .isInstanceOf(AddTodayTaskResult.Added::class.java)
+        assertThat(outboxDao.getPendingCount()).isGreaterThan(0)
+        assertThat(syncScheduler.immediateSyncRequests).isGreaterThan(0)
+    }
+
+    @Test
+    fun `2 Signals + 90m StudySession triggers retroactive Super Streak +50 percent and Novice to Ember rank-up`() = runTest {
+        // Seed a deterministic WeeklyQuestCycle that won't complete on 2 Signals / 90m study so XP is pure
+        val sat = clock.questWeekAnchorAt()
+        stateDao.upsertWeeklyQuestCycle(
+            WeeklyQuestCycle(
+                weekAnchorSaturday = sat,
+                bronze = ActiveWeeklyQuest(QuestTemplate.BRONZE_STREAK_3),
+                silver = ActiveWeeklyQuest(QuestTemplate.SILVER_SUPER_STREAK_3),
+                gold = ActiveWeeklyQuest(QuestTemplate.GOLD_FULL_WEEK_STREAK_7),
+            ).toEntity(1L),
+        )
+
+        val book = studyRepo.createBookWithChapters("Algorithms", 0xFF9178E6, 5)
+        val s1 = (todayRepo.addTask(today, "S1", TaskKind.SIGNAL) as AddTodayTaskResult.Added).task
+        val s2 = (todayRepo.addTask(today, "S2", TaskKind.SIGNAL) as AddTodayTaskResult.Added).task
+        todayRepo.toggleTaskCompletion(s1.id)
+        todayRepo.toggleTaskCompletion(s2.id)
+
+        // Sub-5m study rejected cleanly
+        val tooShort = studyRepo.logStudySession(StudyTargetType.BOOK, book.id, 4, StudyOutputTag.READING)
+        assertThat(tooShort).isInstanceOf(LogStudySessionResult.BelowMinimumDuration::class.java)
+
+        // 90m study -> triggers Super Streak (+50% retroactive across 160 + 270 = 430 -> 645 XP!) -> Rank-up to Ember!
+        val logged = studyRepo.logStudySession(StudyTargetType.BOOK, book.id, 90, StudyOutputTag.PRACTICE)
+            as LogStudySessionResult.Logged
+        assertThat(logged.feedback.newTotalXp).isEqualTo(645)
+        assertThat(logged.feedback.rankUp?.newRank).isEqualTo(RankTier.EMBER)
+
+        val snapshot = todayRepo.observeTodaySnapshot(today).first()
+        assertThat(snapshot.streakEvaluation.tier).isEqualTo(DailyStreakTier.SUPER_STREAK)
+        assertThat(snapshot.displayedMainStreak).isEqualTo(1)
+    }
+
+    @Test
+    fun `bidirectional Project-Today sync updates both sides and awards one-time +150 XP Project Clear Bonus`() = runTest {
+        val sat = clock.questWeekAnchorAt()
+        stateDao.upsertWeeklyQuestCycle(
+            WeeklyQuestCycle(
+                weekAnchorSaturday = sat,
+                bronze = ActiveWeeklyQuest(QuestTemplate.BRONZE_STREAK_3),
+                silver = ActiveWeeklyQuest(QuestTemplate.SILVER_SUPER_STREAK_3),
+                gold = ActiveWeeklyQuest(QuestTemplate.GOLD_FULL_WEEK_STREAK_7),
+            ).toEntity(1L),
+        )
+
+        val project = projectRepo.createProject("Launch", 0xFF9178E6)
+        val pt1 = projectRepo.addProjectTask(project.id, "Core Engine", TaskKind.SIGNAL)
+        val pt2 = projectRepo.addProjectTask(project.id, "Polish", TaskKind.NOISE)
+
+        // Push pt1 to Today and complete it from Today
+        val pushed = (projectRepo.pushProjectTaskToToday(pt1.id) as AddTodayTaskResult.Added).task
+        todayRepo.toggleTaskCompletion(pushed.id)
+        assertThat(projectDao.getTaskById(pt1.id)!!.isCompleted).isTrue()
+
+        // Complete pt2 from Project screen -> triggers +15 task + +150 Project Clear + +50 Finisher Lv1 = 295 total!
+        val fb = projectRepo.toggleProjectTaskCompletion(pt2.id)
+        assertThat(fb.projectClearBonusAwarded).isTrue()
+        assertThat(fb.newlyUnlockedAchievements.map { it.category }).contains(AchievementCategory.FINISHER)
+        assertThat(fb.newTotalXp).isEqualTo(80 + 15 + 150 + 50)
+
+        // Uncheck pt1 from Project screen -> syncs back to Today and revokes exactly 80 XP (Clear Bonus stays awarded!)
+        val undoFb = projectRepo.toggleProjectTaskCompletion(pt1.id)
+        assertThat(todayDao.getById(pushed.id)!!.isCompleted).isFalse()
+        assertThat(undoFb.xpDelta).isEqualTo(-80)
+        assertThat(projectDao.getProjectById(project.id)!!.clearBonusAwarded).isTrue()
+    }
+
+    @Test
+    fun `Exam 3-stage bidirectional sync and 19_20 score archival award exact XP + Ace Student Lv1`() = runTest {
+        val sat = clock.questWeekAnchorAt()
+        stateDao.upsertWeeklyQuestCycle(
+            WeeklyQuestCycle(
+                weekAnchorSaturday = sat,
+                bronze = ActiveWeeklyQuest(QuestTemplate.BRONZE_STREAK_3),
+                silver = ActiveWeeklyQuest(QuestTemplate.SILVER_SUPER_STREAK_3),
+                gold = ActiveWeeklyQuest(QuestTemplate.GOLD_FULL_WEEK_STREAK_7),
+            ).toEntity(1L),
+        )
+
+        val book = studyRepo.createBookWithChapters("Physics", 0xFF52D187, 2)
+        val chapters = studyRepo.observeChapters(book.id).first()
+        val exam = studyRepo.createExam(book.id, "Midterm", today.plusDays(3), chapters.map { it.id })
+
+        val todayStage = (studyRepo.pushExamStageToToday(exam.id, chapters[0].id, ExamStage.READ) as AddTodayTaskResult.Added).task
+        todayRepo.toggleTaskCompletion(todayStage.id)
+        assertThat(studyDao.getExamChapterProgress(exam.id, chapters[0].id)!!.readDone).isTrue()
+
+        val scoreFb = studyRepo.logExamScore(exam.id, 19)
+        // 40 (stage) + 120 (19/20 score) + 50 (Ace Student Lv1) = 210
+        assertThat(scoreFb.newTotalXp).isEqualTo(210)
+        assertThat(studyDao.getExamById(exam.id)!!.isArchived).isTrue()
+    }
+
+    @Test
+    fun `Routine check-off awards 0 direct daily XP and awards 14d milestone once`() = runTest {
+        val sat = clock.questWeekAnchorAt()
+        stateDao.upsertWeeklyQuestCycle(
+            WeeklyQuestCycle(
+                weekAnchorSaturday = sat,
+                bronze = ActiveWeeklyQuest(QuestTemplate.BRONZE_STREAK_3),
+                silver = ActiveWeeklyQuest(QuestTemplate.SILVER_SUPER_STREAK_3),
+                gold = ActiveWeeklyQuest(QuestTemplate.GOLD_FULL_WEEK_STREAK_7),
+            ).toEntity(1L),
+        )
+
+        val r = routineRepo.createRoutine("Stretch", RoutineBucket.MORNING, RoutineMode.CHECK)
+        val fbDay1 = routineRepo.tapRoutine(r.id, today)
+        assertThat(fbDay1.xpDelta).isEqualTo(0)
+
+        // Simulate routine at 13d streak -> tapping today hits 14d -> +100 XP milestone once!
+        val entity13 = routineDao.getById(r.id)!!.copy(currentStreak = 13)
+        routineDao.upsertRoutine(entity13)
+        routineRepo.tapRoutine(r.id, today) // toggle off
+        val fbDay14 = routineRepo.tapRoutine(r.id, today) // toggle on -> hits 14d!
+        assertThat(fbDay14.xpDelta).isEqualTo(100)
+
+        // Toggling off and back on must NOT re-award 14d milestone!
+        routineRepo.tapRoutine(r.id, today)
+        val fbRetry = routineRepo.tapRoutine(r.id, today)
+        assertThat(fbRetry.xpDelta).isEqualTo(0)
+    }
+
+    @Test
+    fun `Reward Chest overflow at 3_3 Main Freezes activates 24h 2x Booster and doubles next Signal XP`() = runTest {
+        val sat = clock.questWeekAnchorAt()
+        stateDao.upsertState(
+            StreakState(mainFreezeWallet = 3, lastActiveLogicalDate = today).toEntity(null, emptyMap(), 1L),
+        )
+        stateDao.upsertWeeklyQuestCycle(
+            WeeklyQuestCycle(
+                weekAnchorSaturday = sat,
+                bronze = ActiveWeeklyQuest(QuestTemplate.BRONZE_SIGNAL_4, 4, 0, true, true),
+                silver = ActiveWeeklyQuest(QuestTemplate.SILVER_SIGNAL_8, 8, 0, true, true),
+                gold = ActiveWeeklyQuest(QuestTemplate.GOLD_SIGNAL_12, 12, 0, true, true),
+            ).toEntity(1L),
+        )
+
+        val freezeRoll = object : Random() {
+            override fun nextBits(bitCount: Int): Int = 0
+            override fun nextDouble(): Double = 0.80
+        }
+        val chestOutcome = progressRepo.openWeeklyRewardChest(freezeRoll)
+        val opened = chestOutcome.result as ChestOpenResult.Opened
+        assertThat(opened.reward).isInstanceOf(ChestReward.XpBooster2x::class.java)
+
+        // Next Signal task earns 2x (160 XP)!
+        val s1 = (todayRepo.addTask(today, "Boosted Signal", TaskKind.SIGNAL) as AddTodayTaskResult.Added).task
+        val fb = todayRepo.toggleTaskCompletion(s1.id)
+        assertThat(fb.xpDelta).isEqualTo(160)
+    }
+
+    @Test
+    fun `Lazy Rollover handles Day-0 cleanly settles next day and moves yesterday unfinished tasks`() = runTest {
+        // Day 0 init
+        val day0 = todayRepo.runLazyRolloverIfNeeded()
+        assertThat(day0.processedDays).isEmpty()
+        assertThat(day0.updatedStreakState.lastActiveLogicalDate).isEqualTo(today)
+
+        // Add 1 unfinished Signal on Day 0
+        val unfinished = (todayRepo.addTask(today, "Carryover", TaskKind.SIGNAL) as AddTodayTaskResult.Added).task
+
+        // Advance clock by 24h -> Day 1
+        clock.currentInstant = Instant.parse("2026-12-28T12:00:00Z")
+        val day1Rollover = todayRepo.runLazyRolloverIfNeeded()
+        assertThat(day1Rollover.processedDays).hasSize(1)
+        assertThat(day1Rollover.shouldShowYesterdayBanner).isTrue()
+        assertThat(day1Rollover.yesterdayUnfinishedTasks.map { it.id }).containsExactly(unfinished.id)
+
+        // Move unfinished task to Day 1
+        val moved = todayRepo.moveYesterdayTasksToToday(listOf(unfinished.id))
+        assertThat(moved.movedTasks).hasSize(1)
+        assertThat(todayDao.getForDate("2026-12-28")).hasSize(1)
+
+        // Preferences toggle persists cleanly
+        prefsRepo.setHapticFeedback(false)
+        prefsRepo.setSoundEffects(false)
+        val prefs = prefsRepo.observePreferences().first()
+        assertThat(prefs.hapticFeedbackEnabled).isFalse()
+        assertThat(prefs.soundEffectsEnabled).isFalse()
+    }
+}

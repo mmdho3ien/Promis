@@ -6,7 +6,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import app.promise.core.designsystem.theme.PromiseTheme
 import app.promise.navigation.PromiseAppShell
 import dagger.hilt.android.AndroidEntryPoint
 
@@ -20,9 +19,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         setContent {
-            PromiseTheme {
-                PromiseAppShell(onExitApp = { finish() })
-            }
+            PromiseAppShell(onExitApp = { finish() })
         }
     }
 }

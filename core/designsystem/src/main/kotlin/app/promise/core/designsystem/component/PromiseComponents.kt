@@ -6,8 +6,10 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -80,6 +82,7 @@ fun PromiseText(
  * Draws a physical surface with a tapered solid bottom ledge (zero drop shadow, zero blur)
  * that sinks smoothly by [sinkDistance] when pressed.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TactileLedgeBox(
     fillColor: Color,
@@ -89,6 +92,7 @@ fun TactileLedgeBox(
     modifier: Modifier = Modifier,
     strokeWidth: Dp = 0.dp,
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
     enabled: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     contentAlignment: Alignment = Alignment.CenterStart,
@@ -97,8 +101,10 @@ fun TactileLedgeBox(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val haptics = LocalHapticFeedback.current
+    val hapticsEnabled = PromiseTheme.hapticsEnabled
 
-    val sinkTarget = if (onClick != null && enabled && isPressed) (ledgeHeight - 1.dp).coerceAtLeast(0.dp) else 0.dp
+    val isInteractive = (onClick != null || onLongClick != null) && enabled
+    val sinkTarget = if (isInteractive && isPressed) (ledgeHeight - 1.dp).coerceAtLeast(0.dp) else 0.dp
     val pressOffset by animateDpAsState(
         targetValue = sinkTarget,
         animationSpec = if (isPressed) {
@@ -109,19 +115,36 @@ fun TactileLedgeBox(
         label = "ledge_sink",
     )
 
-    val clickModifier = if (onClick != null) {
-        Modifier.clickable(
+    val clickModifier = when {
+        onLongClick != null -> Modifier.combinedClickable(
             interactionSource = interactionSource,
             indication = null,
             enabled = enabled,
             role = Role.Button,
             onClick = {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                if (onClick != null) {
+                    if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                }
+            },
+            onLongClick = {
+                if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                onLongClick()
+            },
+        )
+
+        onClick != null -> Modifier.clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            enabled = enabled,
+            role = Role.Button,
+            onClick = {
+                if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             },
         )
-    } else {
-        Modifier
+
+        else -> Modifier
     }
 
     Box(
@@ -226,6 +249,7 @@ fun PromiseSecondaryButton(
 fun PromiseOutlinedCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -237,6 +261,7 @@ fun PromiseOutlinedCard(
         ledgeHeight = 4.5.dp,
         strokeWidth = 1.5.dp,
         onClick = onClick,
+        onLongClick = onLongClick,
         contentPadding = contentPadding,
         modifier = modifier.fillMaxWidth(),
         content = content,
@@ -369,6 +394,7 @@ fun PromiseSwitch(
 ) {
     val colors = PromiseTheme.colors
     val haptics = LocalHapticFeedback.current
+    val hapticsEnabled = PromiseTheme.hapticsEnabled
     val trackColor by animateColorAsState(
         targetValue = if (checked) colors.paper else colors.slateRaised,
         animationSpec = tween(180),
@@ -394,7 +420,7 @@ fun PromiseSwitch(
             .clickable(
                 role = Role.Switch,
                 onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onCheckedChange(!checked)
                 },
             ),
@@ -447,6 +473,7 @@ fun PromiseBottomNav(
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
+    val hapticsEnabled = PromiseTheme.hapticsEnabled
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -461,7 +488,7 @@ fun PromiseBottomNav(
                 selected = tab == selectedTab,
                 onClick = {
                     if (tab != selectedTab) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelectTab(tab)
                     }
                 },

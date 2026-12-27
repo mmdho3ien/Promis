@@ -36,6 +36,24 @@ interface DayClock {
         return logicalDay.with(TemporalAdjusters.previousOrSame(DayOfWeek.SATURDAY))
     }
 
+    /**
+     * Returns the Saturday quest-week anchor for a given [logicalDate].
+     */
+    fun questWeekAnchorForDate(logicalDate: LocalDate): LocalDate =
+        logicalDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.SATURDAY))
+
+    /**
+     * Returns the instant at which [logicalDate] begins (04:00 AM local time in [zone]).
+     */
+    fun startOfLogicalDay(logicalDate: LocalDate, zone: ZoneId = zoneId()): Instant =
+        logicalDate.atTime(ROLLOVER_TIME).atZone(zone).toInstant()
+
+    /**
+     * Returns the instant at which [logicalDate] ends (04:00 AM next calendar day in [zone], exclusive).
+     */
+    fun endOfLogicalDayExclusive(logicalDate: LocalDate, zone: ZoneId = zoneId()): Instant =
+        logicalDate.plusDays(1).atTime(ROLLOVER_TIME).atZone(zone).toInstant()
+
     companion object {
         val ROLLOVER_TIME: LocalTime = LocalTime.of(4, 0)
     }

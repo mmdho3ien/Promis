@@ -61,6 +61,8 @@ enum class MinimalIcon {
     Refresh,
     Check,
     Checklist,
+    Trash,
+    Swap,
 }
 
 /**
@@ -321,6 +323,14 @@ fun PromiseMinimalIcon(
             MinimalIcon.Checklist -> parseAll(
                 "M7.9 4H16.1C18.0 4 19.5 5.5 19.5 7.4V16.6C19.5 18.5 18.0 20 16.1 20H7.9C6.0 20 4.5 18.5 4.5 16.6V7.4C4.5 5.5 6.0 4 7.9 4Z",
                 "M8.5 9.2H15.5M8.5 13.2H13M8.5 16.8L10 18.2L13 15.2",
+            )
+            MinimalIcon.Trash -> parseAll(
+                "M4.5 7H19.5M9.2 4.5H14.8M7 7L7.8 18.2C7.9 19.4 8.9 20.2 10.1 20.2H13.9C15.1 20.2 16.1 19.4 16.2 18.2L17 7",
+                "M10.2 11.2V16.2M13.8 11.2V16.2",
+            )
+            MinimalIcon.Swap -> parseAll(
+                "M5.5 8.5H18.5M14.8 5L18.5 8.5L14.8 12",
+                "M18.5 15.5H5.5M9.2 12L5.5 15.5L9.2 19",
             )
         }
     }

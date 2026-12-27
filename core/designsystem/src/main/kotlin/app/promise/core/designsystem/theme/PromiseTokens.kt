@@ -214,6 +214,7 @@ private object NoRippleIndication : IndicationNodeFactory {
 
 val LocalPromiseColors = staticCompositionLocalOf { PromiseColorScheme() }
 val LocalPromiseTypography = staticCompositionLocalOf { PromiseTypographyScheme() }
+val LocalPromiseHapticsEnabled = staticCompositionLocalOf { true }
 
 object PromiseTheme {
     val colors: PromiseColorScheme
@@ -221,17 +222,22 @@ object PromiseTheme {
 
     val typography: PromiseTypographyScheme
         @Composable get() = LocalPromiseTypography.current
+
+    val hapticsEnabled: Boolean
+        @Composable get() = LocalPromiseHapticsEnabled.current
 }
 
 @Composable
 fun PromiseTheme(
     colors: PromiseColorScheme = PromiseColorScheme(),
     typography: PromiseTypographyScheme = PromiseTypographyScheme(),
+    hapticsEnabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     CompositionLocalProvider(
         LocalPromiseColors provides colors,
         LocalPromiseTypography provides typography,
+        LocalPromiseHapticsEnabled provides hapticsEnabled,
         LocalIndication provides NoRippleIndication,
         content = content,
     )

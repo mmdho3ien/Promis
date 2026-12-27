@@ -1,0 +1,74 @@
+name: Android CI & APK Build
+
+on:
+  push:
+    branches: [ "main", "phase/**" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Test, Zero-Material Audit & Build APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle with caching
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore google-services.json (if configured in Secrets)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Restored app/google-services.json from secret."
+          else
+            echo "No GOOGLE_SERVICES_JSON secret set yet — building in local-Room mode."
+          fi
+
+      - name: Restore release keystore (if configured in Secrets)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.PROMISE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/promise-release.jks"
+            echo "PROMISE_KEYSTORE_PATH=$RUNNER_TEMP/promise-release.jks" >> "$GITHUB_ENV"
+          fi
+
+      - name: Verify Zero Material dependencies & Run Unit Tests
+        run: ./gradlew verifyZeroMaterial testDebugUnitTest --stacktrace
+
+      - name: Assemble Signed Debug & Release APKs
+        env:
+          PROMISE_KEYSTORE_PASSWORD: ${{ secrets.PROMISE_KEYSTORE_PASSWORD }}
+          PROMISE_KEY_ALIAS: ${{ secrets.PROMISE_KEY_ALIAS }}
+          PROMISE_KEY_PASSWORD: ${{ secrets.PROMISE_KEY_PASSWORD }}
+        run: ./gradlew assembleDebug assembleRelease --stacktrace
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Promise-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Promise-release-apk
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error

@@ -1,0 +1,21 @@
+# Gradle & build outputs
+.gradle/
+build/
+**/build/
+local.properties
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+.cxx/
+captures/
+.externalNativeBuild/
+
+# Keystores & local Firebase secrets (injected via GitHub Secrets in CI)
+*.jks
+*.keystore
+app/google-services.json
+
+# OS
+.DS_Store
+Thumbs.db

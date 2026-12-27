@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Centered Promise die-cut coral flame scaled into the 66dp safe zone -->
+    <group
+        android:scaleX="1.45"
+        android:scaleY="1.45"
+        android:translateX="30.8"
+        android:translateY="30.2">
+        <path
+            android:fillColor="#FC7D5A"
+            android:pathData="M12.2,26.8C8.8,25.1 7.2,21.8 7.6,17.8C8.0,14.3 9.7,12.1 10.6,11.4C11.4,13.0 12.4,13.8 13.4,13.6C13.6,9.5 15.8,6.4 18.4,4.8C19.6,7.8 21.6,10.2 23.0,13.2C24.5,16.4 25.0,19.8 23.8,22.9C22.6,25.6 20.1,27.1 17.6,27.3C15.8,27.5 13.8,27.4 12.2,26.8Z"
+            android:strokeWidth="6.8"
+            android:strokeColor="#FC7D5A"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:fillColor="#070812"
+            android:pathData="M12.2,26.8C8.8,25.1 7.2,21.8 7.6,17.8C8.0,14.3 9.7,12.1 10.6,11.4C11.4,13.0 12.4,13.8 13.4,13.6C13.6,9.5 15.8,6.4 18.4,4.8C19.6,7.8 21.6,10.2 23.0,13.2C24.5,16.4 25.0,19.8 23.8,22.9C22.6,25.6 20.1,27.1 17.6,27.3"
+            android:strokeWidth="2.8"
+            android:strokeColor="#070812"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:fillColor="#FC7D5A"
+            android:pathData="M12.2,26.8C8.8,25.1 7.2,21.8 7.6,17.8C8.0,14.3 9.7,12.1 10.6,11.4C11.4,13.0 12.4,13.8 13.4,13.6C13.6,9.5 15.8,6.4 18.4,4.8C19.6,7.8 21.6,10.2 23.0,13.2C24.5,16.4 25.0,19.8 23.8,22.9C22.6,25.6 20.1,27.1 17.6,27.3C15.8,27.5 13.8,27.4 12.2,26.8Z" />
+        <path
+            android:pathData="M12.2,26.8C11.1,23.6 11.6,21.1 13.4,19.8C13.6,20.8 13.9,21.8 14.3,22.4C15.9,21.2 17.3,18.8 18.2,16.2C19.1,17.6 19.8,19.4 19.8,21.5C19.8,24.0 18.9,25.9 17.4,27.3"
+            android:strokeWidth="2.5"
+            android:strokeColor="#070812"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

@@ -24,6 +24,7 @@ import app.promise.core.domain.xp.XpReference
 import app.promise.core.domain.xp.XpSource
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import java.time.LocalDate
 import java.util.UUID
@@ -38,8 +39,17 @@ data class RoutineWithTodayLog(
     val isCompletedToday: Boolean get() = log.isCompleted
 }
 
+data class RoutineFreezeSummary(
+    val routineFreezeWallet: Int = 0,
+    val maxRoutineFreezes: Int = app.promise.core.domain.model.StreakState.MAX_ROUTINE_FREEZES,
+    val consecutivePerfectRoutineDays: Int = 0,
+    val daysPerFreezeEarn: Int = app.promise.core.domain.model.StreakState.DAYS_PER_FREEZE_EARN,
+    val totalPerfectRoutineDays: Int = 0,
+)
+
 interface RoutineRepository {
     fun observeRoutinesForDate(logicalDate: LocalDate): Flow<List<RoutineWithTodayLog>>
+    fun observeRoutineFreezeSummary(): Flow<RoutineFreezeSummary>
     suspend fun createRoutine(title: String, bucket: RoutineBucket, mode: RoutineMode, targetCount: Int = 1): Routine
     suspend fun updateRoutine(routineId: String, title: String, bucket: RoutineBucket, targetCount: Int)
     suspend fun deleteRoutine(routineId: String)
@@ -58,6 +68,19 @@ class DefaultRoutineRepository @Inject constructor(
     private val sideEffects: GamificationSideEffectProcessor,
     private val syncScheduler: SyncScheduler,
 ) : RoutineRepository {
+
+    override fun observeRoutineFreezeSummary(): Flow<RoutineFreezeSummary> =
+        gamificationStateDao.observeState().map { entity ->
+            if (entity == null) {
+                RoutineFreezeSummary()
+            } else {
+                RoutineFreezeSummary(
+                    routineFreezeWallet = entity.routineFreezeWallet,
+                    consecutivePerfectRoutineDays = entity.consecutivePerfectRoutineDays,
+                    totalPerfectRoutineDays = entity.totalPerfectRoutineDays,
+                )
+            }
+        }
 
     override fun observeRoutinesForDate(logicalDate: LocalDate): Flow<List<RoutineWithTodayLog>> =
         combine(

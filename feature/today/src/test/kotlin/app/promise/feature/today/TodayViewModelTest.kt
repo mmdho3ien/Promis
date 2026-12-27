@@ -394,6 +394,9 @@ private class FakeRoutineRepository(private val today: LocalDate) : RoutineRepos
             }
         }
 
+    override fun observeRoutineFreezeSummary(): Flow<app.promise.core.data.repository.RoutineFreezeSummary> =
+        MutableStateFlow(app.promise.core.data.repository.RoutineFreezeSummary())
+
     override suspend fun createRoutine(
         title: String,
         bucket: RoutineBucket,

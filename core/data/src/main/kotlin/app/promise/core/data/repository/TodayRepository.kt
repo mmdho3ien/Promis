@@ -388,9 +388,12 @@ class DefaultTodayRepository @Inject constructor(
                 ),
             )
 
-            // If deleting a completed synced item, also revert origin completion state so XP and state stay coherent
+            // If deleting a completed synced item, also revert origin completion state so XP and state stay coherent;
+            // always clear pushedToTodayDate for Project tasks so Projects immediately reflects removal from Today.
             if (deletePlan.removedTask.isCompleted) {
                 revertOriginOnDelete(deletePlan.removedTask, now)
+            } else if (deletePlan.removedTask.origin == TaskOrigin.PROJECT) {
+                clearProjectPushedDateOnDelete(deletePlan.removedTask, now)
             }
 
             val feedback = sideEffects.commitEventsAndProcessSideEffects(
@@ -450,6 +453,23 @@ class DefaultTodayRepository @Inject constructor(
                         timestampEpochMs = now,
                     ),
                 )
+                if (convertResult.updatedTask.origin == TaskOrigin.PROJECT) {
+                    val projectTaskId = convertResult.updatedTask.sourceId
+                    if (projectTaskId != null) {
+                        projectDao.getTaskById(projectTaskId)?.let { pt ->
+                            val updatedPt = pt.copy(kind = targetKind.name, updatedAtEpochMs = now)
+                            projectDao.upsertTask(updatedPt)
+                            syncOutboxDao.enqueue(
+                                SyncCoordinator.outboxUpsert(
+                                    collection = SyncCollections.PROJECT_TASKS,
+                                    documentId = updatedPt.id,
+                                    payloadJson = PromiseJson.instance.encodeToString(updatedPt),
+                                    timestampEpochMs = now,
+                                ),
+                            )
+                        }
+                    }
+                }
                 sideEffects.commitEventsAndProcessSideEffects(
                     previousLedger = previousLedger,
                     primaryEvents = convertResult.ledgerEventsToAppend,
@@ -634,12 +654,28 @@ class DefaultTodayRepository @Inject constructor(
         return plan
     }
 
+    private suspend fun clearProjectPushedDateOnDelete(task: TodayTask, now: Long) {
+        val ptId = task.sourceId ?: return
+        projectDao.getTaskById(ptId)?.let { pt ->
+            val updated = pt.copy(pushedToTodayDate = null, updatedAtEpochMs = now)
+            projectDao.upsertTask(updated)
+            syncOutboxDao.enqueue(
+                SyncCoordinator.outboxUpsert(
+                    SyncCollections.PROJECT_TASKS,
+                    updated.id,
+                    PromiseJson.instance.encodeToString(updated),
+                    now,
+                ),
+            )
+        }
+    }
+
     private suspend fun revertOriginOnDelete(task: TodayTask, now: Long) {
         when (task.origin) {
             TaskOrigin.PROJECT -> {
                 val ptId = task.sourceId ?: return
                 projectDao.getTaskById(ptId)?.let { pt ->
-                    val reverted = pt.copy(isCompleted = false, updatedAtEpochMs = now)
+                    val reverted = pt.copy(isCompleted = false, pushedToTodayDate = null, updatedAtEpochMs = now)
                     projectDao.upsertTask(reverted)
                     syncOutboxDao.enqueue(
                         SyncCoordinator.outboxUpsert(

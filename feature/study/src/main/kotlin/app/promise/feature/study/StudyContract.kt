@@ -140,6 +140,7 @@ sealed interface StudyIntent {
     data object DismissModal : StudyIntent
     data object DismissToast : StudyIntent
     data object ReturnToHub : StudyIntent
+    data object RefreshDate : StudyIntent
 
     // Books & Chapters
     data class OpenCreateBook(val autoSelectForTimer: Boolean = false) : StudyIntent

@@ -42,7 +42,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.selected as semanticsSelected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -370,6 +378,9 @@ fun PromiseCompletionRing(
     Box(
         modifier = modifier
             .size(26.dp)
+            .semantics {
+                stateDescription = if (checked) "Completed" else "Incomplete"
+            }
             .drawBehind {
                 drawCircle(color = fill)
                 drawCircle(color = colors.violet, style = Stroke(width = 2.4.dp.toPx()))
@@ -417,6 +428,10 @@ fun PromiseSwitch(
             .height(30.dp)
             .clip(CircleShape)
             .background(trackColor)
+            .semantics {
+                toggleableState = ToggleableState(checked)
+                stateDescription = if (checked) "On" else "Off"
+            }
             .clickable(
                 role = Role.Switch,
                 onClick = {
@@ -444,8 +459,9 @@ fun PromiseProgressBar(
     trackColor: Color = PromiseTheme.colors.slateRaised,
     height: Dp = 8.dp,
 ) {
+    val clamped = progress.coerceIn(0f, 1f)
     val animated by animateFloatAsState(
-        targetValue = progress.coerceIn(0f, 1f),
+        targetValue = clamped,
         animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow),
         label = "progress_fill",
     )
@@ -453,6 +469,9 @@ fun PromiseProgressBar(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
+            .semantics {
+                progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f)
+            }
             .clip(CircleShape)
             .background(trackColor),
     ) {
@@ -503,10 +522,20 @@ private fun RowScope.NavSlot(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val tabLabel = when (tab) {
+        NavTabIcon.TodayFlame -> "Today"
+        NavTabIcon.StudyBook -> "Study"
+        NavTabIcon.ProjectsTarget -> "Projects"
+        NavTabIcon.ProgressTrophy -> "Progress"
+    }
     Box(
         modifier = Modifier
             .weight(1f)
             .size(48.dp)
+            .semantics {
+                contentDescription = tabLabel
+                semanticsSelected = selected
+            }
             .clickable(role = Role.Tab, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

@@ -30,9 +30,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.promise.core.data.repository.RoutineFreezeSummary
 import app.promise.core.data.repository.RoutineWithTodayLog
@@ -48,6 +51,7 @@ import app.promise.core.designsystem.icon.PromiseFlatBoltIcon
 import app.promise.core.designsystem.icon.PromiseMinimalIcon
 import app.promise.core.designsystem.icon.PromiseStickerIcon
 import app.promise.core.designsystem.icon.StickerIcon
+import app.promise.core.designsystem.sound.PromiseSoundCue
 import app.promise.core.designsystem.theme.PromiseTheme
 import app.promise.core.domain.model.RoutineBucket
 import app.promise.core.domain.model.RoutineMode
@@ -60,6 +64,11 @@ fun RoutinesRoute(
     viewModel: RoutinesViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    LifecycleResumeEffect(Unit) {
+        viewModel.onIntent(RoutinesIntent.RefreshDate)
+        onPauseOrDispose {}
+    }
 
     BackHandler(enabled = state.activeModal != RoutinesModal.None) {
         viewModel.onIntent(RoutinesIntent.DismissModal)
@@ -96,13 +105,14 @@ fun RoutinesScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
-                    .padding(horizontal = 12.dp),
+                    .height(56.dp)
+                    .padding(horizontal = 8.dp),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .align(Alignment.CenterStart)
+                        .semantics { contentDescription = "Back" }
                         .clickable(onClick = onBack),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -117,8 +127,9 @@ fun RoutinesScreen(
 
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .align(Alignment.CenterEnd)
+                        .semantics { contentDescription = "New routine" }
                         .clickable { onIntent(RoutinesIntent.OpenCreate()) },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -344,6 +355,8 @@ private fun RoutineRowCard(
 ) {
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
+    val soundEnabled = PromiseTheme.soundEffectsEnabled
+    val soundPlayer = PromiseTheme.soundPlayer
     val routine = item.routine
     val done = item.isCompletedToday
 
@@ -360,7 +373,16 @@ private fun RoutineRowCard(
     }
 
     PromiseOutlinedCard(
-        onClick = onTap,
+        onClick = {
+            val willCompleteNow = !done && (
+                routine.mode == RoutineMode.CHECK ||
+                    item.log.currentCount + 1 >= item.log.targetCount
+                )
+            if (willCompleteNow && soundEnabled) {
+                soundPlayer.play(PromiseSoundCue.TASK_COMPLETE)
+            }
+            onTap()
+        },
         onLongClick = onLongPress,
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
     ) {

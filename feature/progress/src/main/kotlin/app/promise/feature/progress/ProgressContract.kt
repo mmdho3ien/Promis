@@ -62,6 +62,7 @@ sealed interface ProgressIntent {
     data object HandleBack : ProgressIntent
     data object DismissModal : ProgressIntent
     data object DismissToast : ProgressIntent
+    data object RefreshDate : ProgressIntent
 
     data object OpenRankLadder : ProgressIntent
     data object OpenFreezeInfo : ProgressIntent

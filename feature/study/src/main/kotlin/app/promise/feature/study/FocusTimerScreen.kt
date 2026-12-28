@@ -21,6 +21,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -96,13 +98,14 @@ internal fun FocusTimerScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp)
-                .padding(horizontal = 12.dp),
+                .height(56.dp)
+                .padding(horizontal = 8.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(48.dp)
                     .align(Alignment.CenterStart)
+                    .semantics { contentDescription = "Back" }
                     .clickable { onIntent(StudyIntent.ReturnToHub) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -120,6 +123,7 @@ internal fun FocusTimerScreen(
                     PromiseChip(
                         label = "${timer.pomodoroWorkMinutes}/${timer.pomodoroBreakMinutes}m",
                         onClick = { onIntent(StudyIntent.OpenPomodoroSettings) },
+                        modifier = Modifier.semantics { contentDescription = "Timer settings" },
                         leadingIcon = {
                             PromiseStickerIcon(StickerIcon.Clock, colors.xpBlue, size = 20.dp)
                         },

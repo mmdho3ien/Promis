@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.promise.core.data.repository.ExamWithReadiness
 import app.promise.core.designsystem.component.PromiseBookTile
@@ -48,6 +49,7 @@ import app.promise.core.designsystem.icon.PromiseFlatBoltIcon
 import app.promise.core.designsystem.icon.PromiseMinimalIcon
 import app.promise.core.designsystem.icon.PromiseStickerIcon
 import app.promise.core.designsystem.icon.StickerIcon
+import app.promise.core.designsystem.sound.PromiseSoundCue
 import app.promise.core.designsystem.theme.PromiseTheme
 import app.promise.core.domain.model.Homework
 import app.promise.core.domain.model.TimerMode
@@ -67,6 +69,11 @@ fun StudyRoute(
     viewModel: StudyViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    LifecycleResumeEffect(Unit) {
+        viewModel.onIntent(StudyIntent.RefreshDate)
+        onPauseOrDispose {}
+    }
 
     LaunchedEffect(openFocusTimerRequestId) {
         if (openFocusTimerRequestId > 0) {
@@ -525,10 +532,17 @@ private fun HomeworkCard(
 ) {
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
+    val soundEnabled = PromiseTheme.soundEffectsEnabled
+    val soundPlayer = PromiseTheme.soundPlayer
     val done = homework.isCompleted
 
     PromiseOutlinedCard(
-        onClick = onToggle,
+        onClick = {
+            if (!done && soundEnabled) {
+                soundPlayer.play(PromiseSoundCue.TASK_COMPLETE)
+            }
+            onToggle()
+        },
         onLongClick = onLongPress,
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
     ) {

@@ -146,6 +146,12 @@ class RoutinesViewModel @Inject constructor(
             is RoutinesIntent.DeleteRoutine -> deleteRoutine(intent.routineId)
             RoutinesIntent.DismissModal -> localState.update { it.copy(activeModal = RoutinesModal.None) }
             RoutinesIntent.DismissToast -> localState.update { it.copy(toast = null) }
+            RoutinesIntent.RefreshDate -> {
+                val latest = dayClock.logicalDateAt()
+                if (logicalDateFlow.value != latest) {
+                    logicalDateFlow.value = latest
+                }
+            }
         }
     }
 

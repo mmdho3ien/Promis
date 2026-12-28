@@ -34,9 +34,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.promise.core.data.repository.RoutineWithTodayLog
 import app.promise.core.designsystem.component.PromiseChip
@@ -52,6 +55,7 @@ import app.promise.core.designsystem.icon.PromiseFlatBoltIcon
 import app.promise.core.designsystem.icon.PromiseMinimalIcon
 import app.promise.core.designsystem.icon.PromiseStickerIcon
 import app.promise.core.designsystem.icon.StickerIcon
+import app.promise.core.designsystem.sound.PromiseSoundCue
 import app.promise.core.designsystem.theme.PromiseTheme
 import app.promise.core.domain.model.RoutineBucket
 import app.promise.core.domain.model.RoutineMode
@@ -72,6 +76,11 @@ fun TodayRoute(
     viewModel: TodayViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    LifecycleResumeEffect(Unit) {
+        viewModel.onIntent(TodayIntent.RefreshRollover)
+        onPauseOrDispose {}
+    }
 
     // PRD v1.3 §5: Back button closes active modal first before tab/exit handling
     BackHandler(enabled = state.activeModal != TodayModal.None) {
@@ -294,14 +303,15 @@ private fun TodayTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp)
-            .padding(horizontal = 12.dp),
+            .height(56.dp)
+            .padding(horizontal = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .size(44.dp)
+                .size(48.dp)
+                .semantics { contentDescription = "Open daily routines" }
                 .clickable(onClick = onOpenRoutines),
             contentAlignment = Alignment.Center,
         ) {
@@ -319,7 +329,8 @@ private fun TodayTopBar(
 
         Box(
             modifier = Modifier
-                .size(44.dp)
+                .size(48.dp)
+                .semantics { contentDescription = "Open settings" }
                 .clickable(onClick = onOpenSettings),
             contentAlignment = Alignment.Center,
         ) {
@@ -564,6 +575,8 @@ private fun TodayTaskCard(
 ) {
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
+    val soundEnabled = PromiseTheme.soundEffectsEnabled
+    val soundPlayer = PromiseTheme.soundPlayer
     val isSignal = task.kind == TaskKind.SIGNAL
     val xp = when (task.origin) {
         TaskOrigin.HOMEWORK -> XpEconomy.HOMEWORK_XP
@@ -579,7 +592,12 @@ private fun TodayTaskCard(
 
     // Strictly One Card, One Thought (DESIGN.md): [Leading Icon] + [Title + 1 calm subtitle] + [Right #9178E6 Ring]
     PromiseOutlinedCard(
-        onClick = onToggle,
+        onClick = {
+            if (!task.isCompleted && soundEnabled) {
+                soundPlayer.play(PromiseSoundCue.TASK_COMPLETE)
+            }
+            onToggle()
+        },
         onLongClick = onOpenActions,
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
     ) {

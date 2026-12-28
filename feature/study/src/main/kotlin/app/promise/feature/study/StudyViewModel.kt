@@ -185,6 +185,12 @@ class StudyViewModel @Inject constructor(
             StudyIntent.ReturnToHub -> localState.update {
                 it.copy(subView = StudySubView.Hub, activeModal = StudyModal.None)
             }
+            StudyIntent.RefreshDate -> {
+                val latest = dayClock.logicalDateAt()
+                if (logicalDateFlow.value != latest) {
+                    logicalDateFlow.value = latest
+                }
+            }
 
             // Books & Chapters
             is StudyIntent.OpenCreateBook -> localState.update {

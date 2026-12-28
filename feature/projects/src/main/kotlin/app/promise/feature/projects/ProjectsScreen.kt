@@ -31,6 +31,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,6 +53,7 @@ import app.promise.core.designsystem.icon.PromiseFlatBoltIcon
 import app.promise.core.designsystem.icon.PromiseMinimalIcon
 import app.promise.core.designsystem.icon.PromiseStickerIcon
 import app.promise.core.designsystem.icon.StickerIcon
+import app.promise.core.designsystem.sound.PromiseSoundCue
 import app.promise.core.designsystem.theme.PromiseTheme
 import app.promise.core.domain.model.ProjectTask
 import app.promise.core.domain.model.TaskKind
@@ -170,15 +173,16 @@ private fun ProjectsHubContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp)
-                .padding(start = 20.dp, end = 10.dp),
+                .height(56.dp)
+                .padding(start = 20.dp, end = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PromiseText(text = "Projects", style = type.display)
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(48.dp)
+                    .semantics { contentDescription = "New project" }
                     .clickable { onIntent(ProjectsIntent.OpenCreateProject) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -382,13 +386,14 @@ private fun ProjectDetailContent(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
-                .padding(horizontal = 10.dp),
+                .height(56.dp)
+                .padding(horizontal = 8.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(48.dp)
                     .align(Alignment.CenterStart)
+                    .semantics { contentDescription = "Back to projects" }
                     .clickable { onIntent(ProjectsIntent.ReturnToHub) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -407,7 +412,8 @@ private fun ProjectDetailContent(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
+                        .semantics { contentDescription = "Edit project" }
                         .clickable { onIntent(ProjectsIntent.OpenEditProject(project.id)) },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -419,7 +425,8 @@ private fun ProjectDetailContent(
                 }
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
+                        .semantics { contentDescription = "Add task" }
                         .clickable { onIntent(ProjectsIntent.OpenAddTask(project.id)) },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -611,6 +618,8 @@ private fun ProjectTaskRowCard(
 ) {
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
+    val soundEnabled = PromiseTheme.soundEffectsEnabled
+    val soundPlayer = PromiseTheme.soundPlayer
     val isSignal = task.kind == TaskKind.SIGNAL
     val subtitle = when {
         task.isCompleted -> "Completed"
@@ -620,7 +629,12 @@ private fun ProjectTaskRowCard(
 
     // Strictly One Card, One Thought (DESIGN.md): [Leading Icon] + [Title + 1 calm subtitle] + [Right #9178E6 Ring]
     PromiseOutlinedCard(
-        onClick = onToggle,
+        onClick = {
+            if (!task.isCompleted && soundEnabled) {
+                soundPlayer.play(PromiseSoundCue.TASK_COMPLETE)
+            }
+            onToggle()
+        },
         onLongClick = onLongPress,
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
     ) {

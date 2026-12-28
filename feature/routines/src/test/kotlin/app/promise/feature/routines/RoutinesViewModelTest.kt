@@ -34,14 +34,16 @@ import java.time.ZoneId
 class RoutinesViewModelTest {
     private val testDispatcher = StandardTestDispatcher()
     private val today = LocalDate.of(2026, 12, 27)
+    private var currentInstant = Instant.parse("2026-12-27T09:00:00Z")
     private lateinit var fakeRepo: FakeRoutinesManagerRepository
     private lateinit var clock: DayClock
 
     @Before
     fun setup() {
         Dispatchers.setMain(testDispatcher)
+        currentInstant = Instant.parse("2026-12-27T09:00:00Z")
         clock = object : DayClock {
-            override fun nowInstant(): Instant = Instant.parse("2026-12-27T09:00:00Z")
+            override fun nowInstant(): Instant = currentInstant
             override fun zoneId(): ZoneId = ZoneId.of("UTC")
         }
         fakeRepo = FakeRoutinesManagerRepository(today)
@@ -172,6 +174,18 @@ class RoutinesViewModelTest {
         advanceUntilIdle()
         assertThat(vm.uiState.value.isEmpty).isTrue()
         assertThat(vm.uiState.value.activeModal).isEqualTo(RoutinesModal.None)
+    }
+
+    @Test
+    fun `RefreshDate updates logical date after 4 AM rollover`() = runTest {
+        val vm = createStartedVm()
+        assertThat(vm.uiState.value.logicalDate).isEqualTo(LocalDate.of(2026, 12, 27))
+
+        currentInstant = Instant.parse("2026-12-28T05:00:00Z")
+        vm.onIntent(RoutinesIntent.RefreshDate)
+        advanceUntilIdle()
+
+        assertThat(vm.uiState.value.logicalDate).isEqualTo(LocalDate.of(2026, 12, 28))
     }
 }
 

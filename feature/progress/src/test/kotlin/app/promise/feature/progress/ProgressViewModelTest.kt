@@ -43,7 +43,7 @@ import kotlin.random.Random
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProgressViewModelTest {
     private val testDispatcher = StandardTestDispatcher()
-    private val nowInstant = Instant.parse("2026-12-27T10:00:00Z")
+    private var currentInstant = Instant.parse("2026-12-27T10:00:00Z")
     private val today = LocalDate.of(2026, 12, 27)
     private lateinit var clock: DayClock
     private lateinit var fakeRepo: FakeProgressRepository
@@ -51,8 +51,9 @@ class ProgressViewModelTest {
     @Before
     fun setup() {
         Dispatchers.setMain(testDispatcher)
+        currentInstant = Instant.parse("2026-12-27T10:00:00Z")
         clock = object : DayClock {
-            override fun nowInstant(): Instant = nowInstant
+            override fun nowInstant(): Instant = currentInstant
             override fun zoneId(): ZoneId = ZoneId.of("UTC")
         }
         fakeRepo = FakeProgressRepository(clock)
@@ -86,7 +87,7 @@ class ProgressViewModelTest {
 
     @Test
     fun `displays active 2x XP booster remaining time and Freeze wallets accurately`() = runTest {
-        val nowMs = nowInstant.toEpochMilli()
+        val nowMs = currentInstant.toEpochMilli()
         fakeRepo.streakState.value = StreakState(mainFreezeWallet = 2, routineFreezeWallet = 3)
         fakeRepo.booster.value = XpBooster(
             grantedAtEpochMs = nowMs - 60_000L,
@@ -188,6 +189,21 @@ class ProgressViewModelTest {
         advanceUntilIdle()
         assertThat(vm.uiState.value.activeModal).isEqualTo(ProgressModal.None)
         assertThat(vm.uiState.value.hasActiveOverlay).isFalse()
+    }
+
+    @Test
+    fun `RefreshDate updates logical date and draws new Saturday quest cycle after 4 AM rollover`() = runTest {
+        val vm = createStartedVm()
+        assertThat(vm.uiState.value.logicalDate).isEqualTo(LocalDate.of(2026, 12, 27))
+        assertThat(fakeRepo.ensureCalls).isEqualTo(1)
+
+        // Advance past next Saturday 04:00 AM rollover
+        currentInstant = Instant.parse("2027-01-02T05:00:00Z")
+        vm.onIntent(ProgressIntent.RefreshDate)
+        advanceUntilIdle()
+
+        assertThat(vm.uiState.value.logicalDate).isEqualTo(LocalDate.of(2027, 1, 2))
+        assertThat(fakeRepo.ensureCalls).isEqualTo(2)
     }
 }
 

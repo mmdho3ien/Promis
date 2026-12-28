@@ -18,6 +18,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,6 +37,7 @@ import app.promise.core.designsystem.icon.PromiseFlatBoltIcon
 import app.promise.core.designsystem.icon.PromiseMinimalIcon
 import app.promise.core.designsystem.icon.PromiseStickerIcon
 import app.promise.core.designsystem.icon.StickerIcon
+import app.promise.core.designsystem.sound.PromiseSoundCue
 import app.promise.core.designsystem.theme.PromiseTheme
 import app.promise.core.domain.model.ExamStage
 import app.promise.core.domain.model.StudyOutputTag
@@ -52,6 +55,8 @@ internal fun ExamDetailScreen(
 ) {
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
+    val soundEnabled = PromiseTheme.soundEffectsEnabled
+    val soundPlayer = PromiseTheme.soundPlayer
     val exam = examWithReadiness.exam
     val readiness = examWithReadiness.readiness
     val chaptersProgress = examWithReadiness.chaptersProgress
@@ -74,13 +79,14 @@ internal fun ExamDetailScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
-                .padding(horizontal = 12.dp),
+                .height(56.dp)
+                .padding(horizontal = 8.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(48.dp)
                     .align(Alignment.CenterStart)
+                    .semantics { contentDescription = "Back" }
                     .clickable { onIntent(StudyIntent.ReturnToHub) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -93,12 +99,13 @@ internal fun ExamDetailScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(horizontal = 52.dp),
+                    .padding(horizontal = 56.dp),
             )
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(48.dp)
                     .align(Alignment.CenterEnd)
+                    .semantics { contentDescription = "Delete exam" }
                     .clickable { onIntent(StudyIntent.DeleteExam(exam.id)) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -221,6 +228,9 @@ internal fun ExamDetailScreen(
                                         ledgeHeight = 3.5.dp,
                                         enabled = !exam.isArchived,
                                         onClick = {
+                                            if (!done && soundEnabled) {
+                                                soundPlayer.play(PromiseSoundCue.TASK_COMPLETE)
+                                            }
                                             onIntent(StudyIntent.ToggleExamStage(exam.id, chProg.chapterId, stage))
                                         },
                                         contentAlignment = Alignment.Center,

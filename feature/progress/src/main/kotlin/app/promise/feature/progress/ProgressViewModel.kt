@@ -10,10 +10,12 @@ import app.promise.core.domain.quest.QuestRerollResult
 import app.promise.core.domain.quest.QuestTier
 import app.promise.core.domain.time.DayClock
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -24,25 +26,26 @@ private data class LocalProgressInteractionState(
     val toast: ProgressToast? = null,
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class ProgressViewModel @Inject constructor(
     private val progressRepository: ProgressRepository,
     private val dayClock: DayClock,
 ) : ViewModel() {
 
-    private val initialLogicalDate = dayClock.logicalDateAt()
+    private val logicalDateFlow = MutableStateFlow(dayClock.logicalDateAt())
     private val localState = MutableStateFlow(LocalProgressInteractionState())
     private var toastSeq = 0L
 
-    private val overviewFlow: StateFlow<ProgressOverview?> = progressRepository
-        .observeProgressOverview(initialLogicalDate)
+    private val overviewFlow: StateFlow<ProgressOverview?> = logicalDateFlow
+        .flatMapLatest { date -> progressRepository.observeProgressOverview(date) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val uiState: StateFlow<ProgressUiState> = combine(
+        logicalDateFlow,
         overviewFlow,
         localState,
-    ) { overview, local ->
-        val today = dayClock.logicalDateAt()
+    ) { today, overview, local ->
         val nowMs = dayClock.nowInstant().toEpochMilli()
         if (overview == null) {
             ProgressUiState(
@@ -85,14 +88,14 @@ class ProgressViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = ProgressUiState(
             isLoading = true,
-            logicalDate = initialLogicalDate,
+            logicalDate = logicalDateFlow.value,
             nowEpochMs = dayClock.nowInstant().toEpochMilli(),
         ),
     )
 
     init {
         viewModelScope.launch {
-            progressRepository.ensureWeeklyQuestsReady(dayClock.logicalDateAt())
+            progressRepository.ensureWeeklyQuestsReady(logicalDateFlow.value)
         }
     }
 
@@ -103,6 +106,7 @@ class ProgressViewModel @Inject constructor(
             -> localState.update { it.copy(activeModal = ProgressModal.None) }
 
             ProgressIntent.DismissToast -> localState.update { it.copy(toast = null) }
+            ProgressIntent.RefreshDate -> refreshDate()
 
             ProgressIntent.OpenRankLadder -> localState.update {
                 it.copy(activeModal = ProgressModal.RankLadderOverview)
@@ -116,6 +120,16 @@ class ProgressViewModel @Inject constructor(
             is ProgressIntent.ConfirmRerollQuest -> confirmRerollQuest(intent.tier)
             ProgressIntent.OpenWeeklyChest -> openWeeklyChest()
             is ProgressIntent.OpenAchievementDetail -> openAchievementDetail(intent.category)
+        }
+    }
+
+    private fun refreshDate() {
+        val latest = dayClock.logicalDateAt()
+        if (logicalDateFlow.value != latest) {
+            logicalDateFlow.value = latest
+            viewModelScope.launch {
+                progressRepository.ensureWeeklyQuestsReady(latest)
+            }
         }
     }
 

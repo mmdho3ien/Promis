@@ -1,5 +1,6 @@
 package app.promise.navigation
 
+import android.content.Context
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -36,6 +38,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -44,6 +49,7 @@ import app.promise.core.data.repository.PromiseCelebrationEvent
 import app.promise.core.data.sync.SyncStatus
 import app.promise.core.designsystem.component.PromiseBottomNav
 import app.promise.core.designsystem.component.PromiseCelebrationOverlay
+import app.promise.core.designsystem.component.PromiseFeedbackPill
 import app.promise.core.designsystem.component.PromiseOutlinedCard
 import app.promise.core.designsystem.component.PromisePromoCard
 import app.promise.core.designsystem.component.PromiseRankCrest
@@ -139,7 +145,9 @@ fun PromiseAppShell(
                         onToggleHaptics = viewModel::setHapticFeedback,
                         onToggleSounds = viewModel::setSoundEffects,
                         onSyncNow = viewModel::triggerManualSync,
+                        onSignIn = viewModel::signInWithGoogle,
                         onSignOut = viewModel::signOut,
+                        onDismissAuthMessage = viewModel::dismissAuthMessage,
                     )
                 }
 
@@ -207,6 +215,10 @@ private fun GlobalCelebrationHost(
     celebration: PromiseCelebrationEvent?,
     onDismiss: () -> Unit,
 ) {
+    // Composed last inside root Box so active celebrations intercept Back before any tab modal BackHandler
+    BackHandler(enabled = celebration != null) {
+        onDismiss()
+    }
     val colors = PromiseTheme.colors
     var lastEvent by remember { mutableStateOf<PromiseCelebrationEvent?>(null) }
     LaunchedEffect(celebration) {
@@ -344,10 +356,20 @@ private fun SettingsScreen(
     onToggleHaptics: (Boolean) -> Unit,
     onToggleSounds: (Boolean) -> Unit,
     onSyncNow: () -> Unit,
+    onSignIn: (Context) -> Unit,
     onSignOut: () -> Unit,
+    onDismissAuthMessage: () -> Unit,
 ) {
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
+    val context = LocalContext.current
+
+    LaunchedEffect(state.authMessage) {
+        if (state.authMessage != null) {
+            delay(3_000L)
+            onDismissAuthMessage()
+        }
+    }
 
     val syncSubtitle = when (val auth = state.authState) {
         is AuthState.Unavailable -> "Offline-first Room DB · Add Firebase to enable cloud sync"
@@ -361,121 +383,147 @@ private fun SettingsScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .padding(horizontal = 20.dp),
-        ) {
-            PromiseMinimalIcon(
-                icon = MinimalIcon.Back,
-                size = 24.dp,
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Box(
                 modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .clickable(onClick = onBack),
-            )
-            PromiseText(
-                text = "Settings",
-                style = type.title,
-                modifier = Modifier.align(Alignment.Center),
-            )
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .padding(horizontal = 8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .align(Alignment.CenterStart)
+                        .semantics { contentDescription = "Back" }
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PromiseMinimalIcon(icon = MinimalIcon.Back, size = 24.dp)
+                }
+                PromiseText(
+                    text = "Settings",
+                    style = type.title,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                PromisePromoCard(contentPadding = PaddingValues(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        PromiseStickerIcon(
+                            icon = StickerIcon.Ticket,
+                            accentColor = colors.violetIcon,
+                            size = 40.dp,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            PromiseText(text = "Cloud backup", style = type.title)
+                            PromiseText(
+                                text = syncSubtitle,
+                                style = type.body,
+                                color = colors.textSecondary,
+                            )
+                        }
+                        PromiseSecondaryButton(
+                            text = if (state.syncStatus is SyncStatus.Syncing) "..." else "Sync",
+                            onClick = onSyncNow,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(26.dp))
+                PromiseText(
+                    text = "YOU",
+                    style = type.overlineCaps,
+                    color = colors.textTertiary,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                Spacer(Modifier.height(10.dp))
+                val accountClick = when (state.authState) {
+                    is AuthState.SignedIn -> onSignOut
+                    AuthState.SignedOut -> ({ onSignIn(context) })
+                    is AuthState.Unavailable -> onSyncNow
+                }
+                PromiseOutlinedCard(onClick = accountClick) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        PromiseMinimalIcon(icon = MinimalIcon.User, size = 24.dp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            val user = (state.authState as? AuthState.SignedIn)?.user
+                            PromiseText(
+                                text = user?.displayName ?: "Google account",
+                                style = type.title,
+                            )
+                            PromiseText(
+                                text = when (state.authState) {
+                                    is AuthState.SignedIn -> "${user?.email ?: "Signed in"} · Tap to sign out"
+                                    AuthState.SignedOut -> "Tap to sign in with Google"
+                                    is AuthState.Unavailable -> "Local-only build (no google-services.json)"
+                                },
+                                style = type.body,
+                                color = colors.textSecondary,
+                            )
+                        }
+                        PromiseMinimalIcon(icon = MinimalIcon.ChevronRight, tint = colors.textSecondary, size = 20.dp)
+                    }
+                }
+
+                Spacer(Modifier.height(26.dp))
+                PromiseText(
+                    text = "APP",
+                    style = type.overlineCaps,
+                    color = colors.textTertiary,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                Spacer(Modifier.height(10.dp))
+                SettingToggleCard(
+                    icon = MinimalIcon.Haptic,
+                    title = "Haptic feedback",
+                    checked = state.preferences.hapticFeedbackEnabled,
+                    onCheckedChange = onToggleHaptics,
+                )
+                Spacer(Modifier.height(10.dp))
+                val soundPlayer = PromiseTheme.soundPlayer
+                SettingToggleCard(
+                    icon = MinimalIcon.Volume,
+                    title = "Sound effects",
+                    checked = state.preferences.soundEffectsEnabled,
+                    onCheckedChange = { enabled ->
+                        onToggleSounds(enabled)
+                        if (enabled) {
+                            soundPlayer.play(PromiseSoundCue.TASK_COMPLETE)
+                        }
+                    },
+                )
+            }
         }
 
-        Column(
+        AnimatedVisibility(
+            visible = state.authMessage != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
             modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 28.dp, start = 16.dp, end = 16.dp),
         ) {
-            PromisePromoCard(contentPadding = PaddingValues(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    PromiseStickerIcon(
-                        icon = StickerIcon.Ticket,
-                        accentColor = colors.violetIcon,
-                        size = 40.dp,
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        PromiseText(text = "Cloud backup", style = type.title)
-                        PromiseText(
-                            text = syncSubtitle,
-                            style = type.body,
-                            color = colors.textSecondary,
-                        )
-                    }
-                    PromiseSecondaryButton(
-                        text = if (state.syncStatus is SyncStatus.Syncing) "..." else "Sync",
-                        onClick = onSyncNow,
-                    )
-                }
+            state.authMessage?.let { message ->
+                PromiseFeedbackPill(
+                    text = message,
+                    accentColor = colors.paper,
+                )
             }
-
-            Spacer(Modifier.height(26.dp))
-            PromiseText(
-                text = "YOU",
-                style = type.overlineCaps,
-                color = colors.textTertiary,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
-            Spacer(Modifier.height(10.dp))
-            PromiseOutlinedCard(onClick = if (state.authState is AuthState.SignedIn) onSignOut else onSyncNow) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    PromiseMinimalIcon(icon = MinimalIcon.User, size = 24.dp)
-                    Column(modifier = Modifier.weight(1f)) {
-                        val user = (state.authState as? AuthState.SignedIn)?.user
-                        PromiseText(
-                            text = user?.displayName ?: "Google account",
-                            style = type.title,
-                        )
-                        PromiseText(
-                            text = when (state.authState) {
-                                is AuthState.SignedIn -> "${user?.email ?: "Signed in"} · Tap to sign out"
-                                AuthState.SignedOut -> "Not signed in · Local Room DB active"
-                                is AuthState.Unavailable -> "Local-only build (no google-services.json)"
-                            },
-                            style = type.body,
-                            color = colors.textSecondary,
-                        )
-                    }
-                    PromiseMinimalIcon(icon = MinimalIcon.ChevronRight, tint = colors.textSecondary, size = 20.dp)
-                }
-            }
-
-            Spacer(Modifier.height(26.dp))
-            PromiseText(
-                text = "APP",
-                style = type.overlineCaps,
-                color = colors.textTertiary,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
-            Spacer(Modifier.height(10.dp))
-            SettingToggleCard(
-                icon = MinimalIcon.Haptic,
-                title = "Haptic feedback",
-                checked = state.preferences.hapticFeedbackEnabled,
-                onCheckedChange = onToggleHaptics,
-            )
-            Spacer(Modifier.height(10.dp))
-            val soundPlayer = PromiseTheme.soundPlayer
-            SettingToggleCard(
-                icon = MinimalIcon.Volume,
-                title = "Sound effects",
-                checked = state.preferences.soundEffectsEnabled,
-                onCheckedChange = { enabled ->
-                    onToggleSounds(enabled)
-                    if (enabled) {
-                        soundPlayer.play(PromiseSoundCue.TASK_COMPLETE)
-                    }
-                },
-            )
         }
     }
 }

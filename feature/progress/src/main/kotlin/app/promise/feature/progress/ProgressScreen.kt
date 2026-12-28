@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.promise.core.data.repository.ProgressOverview
 import app.promise.core.designsystem.component.PromiseFeedbackPill
@@ -88,6 +89,11 @@ fun ProgressRoute(
     viewModel: ProgressViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    LifecycleResumeEffect(Unit) {
+        viewModel.onIntent(ProgressIntent.RefreshDate)
+        onPauseOrDispose {}
+    }
 
     BackHandler(enabled = state.hasActiveOverlay) {
         viewModel.onIntent(ProgressIntent.HandleBack)

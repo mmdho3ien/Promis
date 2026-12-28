@@ -341,12 +341,14 @@ private fun EditProjectSheetContent(
                 selected = modal.deadlineDate == null,
                 onClick = { onIntent(ProjectsIntent.SelectEditProjectDeadline(null)) },
             )
-            if (hasCustomCurrentDate && modal.deadlineDate != null) {
-                DeadlinePresetPill(
-                    label = modal.deadlineDate.format(SHEET_DATE_FORMAT),
-                    selected = true,
-                    onClick = {},
-                )
+            if (hasCustomCurrentDate) {
+                modal.deadlineDate?.let { customDate ->
+                    DeadlinePresetPill(
+                        label = customDate.format(SHEET_DATE_FORMAT),
+                        selected = true,
+                        onClick = {},
+                    )
+                }
             }
             presetDates.forEach { (days, date) ->
                 DeadlinePresetPill(

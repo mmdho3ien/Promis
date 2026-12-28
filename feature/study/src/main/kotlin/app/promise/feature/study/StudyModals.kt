@@ -19,7 +19,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,46 +69,52 @@ internal fun StudyModalHost(
     modifier: Modifier = Modifier,
 ) {
     val modal = state.activeModal
+    var lastModal by remember { mutableStateOf<StudyModal>(StudyModal.None) }
+    val shown = if (modal != StudyModal.None) modal else lastModal
+    SideEffect {
+        if (modal != StudyModal.None) lastModal = modal
+    }
+
     PromiseSheetModal(
         visible = modal != StudyModal.None,
         onDismiss = { onIntent(StudyIntent.DismissModal) },
         modifier = modifier,
     ) {
-        when (modal) {
+        when (val active = shown) {
             StudyModal.None -> Unit
-            is StudyModal.CreateBook -> CreateBookSheetContent(modal = modal, onIntent = onIntent)
+            is StudyModal.CreateBook -> CreateBookSheetContent(modal = active, onIntent = onIntent)
             is StudyModal.BookDetail -> {
-                val book = state.bookById(modal.bookId)
+                val book = state.bookById(active.bookId)
                 if (book != null) {
                     BookDetailSheetContent(
                         book = book,
                         chapters = state.chaptersByBookId[book.id].orEmpty(),
-                        modal = modal,
+                        modal = active,
                         onIntent = onIntent,
                     )
                 }
             }
 
             is StudyModal.CreateHomework -> CreateHomeworkSheetContent(
-                modal = modal,
+                modal = active,
                 books = state.books,
                 logicalDate = state.logicalDate,
                 onIntent = onIntent,
             )
 
             is StudyModal.HomeworkActions -> HomeworkActionsSheetContent(
-                homework = modal.homework,
+                homework = active.homework,
                 onIntent = onIntent,
             )
 
             is StudyModal.CreateExam -> CreateExamSheetContent(
-                modal = modal,
+                modal = active,
                 state = state,
                 onIntent = onIntent,
             )
 
             is StudyModal.PushExamStageToToday -> PushExamStageSheetContent(
-                modal = modal,
+                modal = active,
                 onIntent = onIntent,
             )
 
@@ -114,12 +124,12 @@ internal fun StudyModalHost(
             )
 
             is StudyModal.PomodoroSettings -> PomodoroSettingsSheetContent(
-                modal = modal,
+                modal = active,
                 onIntent = onIntent,
             )
 
             is StudyModal.SessionLog -> SessionLogSheetContent(
-                modal = modal,
+                modal = active,
                 timerMode = state.timerState.mode,
                 targetLabel = state.timerState.target?.label ?: "Study Session",
                 onIntent = onIntent,

@@ -12,6 +12,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,33 +46,39 @@ internal fun TodayModalHost(
     modifier: Modifier = Modifier,
 ) {
     val modal = state.activeModal
+    var lastModal by remember { mutableStateOf<TodayModal>(TodayModal.None) }
+    val shown = if (modal != TodayModal.None) modal else lastModal
+    SideEffect {
+        if (modal != TodayModal.None) lastModal = modal
+    }
+
     PromiseSheetModal(
         visible = modal != TodayModal.None,
         onDismiss = { onIntent(TodayIntent.DismissModal) },
         modifier = modifier,
     ) {
-        when (modal) {
+        when (val active = shown) {
             TodayModal.None -> Unit
             is TodayModal.AddTask -> AddTaskSheetContent(
-                modal = modal,
+                modal = active,
                 occupiedSignalSlots = state.occupiedSignalSlots,
                 maxSignalSlots = state.maxSignalSlots,
                 onIntent = onIntent,
             )
 
             is TodayModal.SignalSlotsFull -> SignalSlotsFullSheetContent(
-                modal = modal,
+                modal = active,
                 existingSignals = state.signalTasks,
                 onIntent = onIntent,
             )
 
             is TodayModal.TaskActions -> TaskActionsSheetContent(
-                task = modal.task,
+                task = active.task,
                 onIntent = onIntent,
             )
 
             is TodayModal.RolloverReview -> RolloverReviewSheetContent(
-                modal = modal,
+                modal = active,
                 yesterdayTasks = state.yesterdayUnfinishedTasks,
                 onIntent = onIntent,
             )

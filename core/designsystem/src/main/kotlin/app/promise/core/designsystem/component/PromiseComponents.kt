@@ -1,17 +1,21 @@
 package app.promise.core.designsystem.component
 
+import android.os.SystemClock
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -19,9 +23,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,8 +33,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +48,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -54,16 +63,17 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.promise.core.designsystem.icon.MinimalIcon
 import app.promise.core.designsystem.icon.NavTabIcon
 import app.promise.core.designsystem.icon.PromiseMinimalIcon
 import app.promise.core.designsystem.icon.PromiseNavIcon
+import app.promise.core.designsystem.theme.PromiseLayout
+import app.promise.core.designsystem.theme.PromiseLedge
 import app.promise.core.designsystem.theme.PromiseShapes
 import app.promise.core.designsystem.theme.PromiseTheme
 import app.promise.core.designsystem.theme.solidBlockLedge
-import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 /**
  * Pure Compose text wrapper (zero Material LocalContentColor dependencies).
@@ -88,7 +98,8 @@ fun PromiseText(
 
 /**
  * Draws a physical surface with a tapered solid bottom ledge (zero drop shadow, zero blur)
- * that sinks smoothly by [sinkDistance] when pressed.
+ * that sinks smoothly to zero ledge on press with immediate press-down haptic feedback
+ * and a 90ms minimum visual press hold for crisp tactile feel on quick taps.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -107,16 +118,45 @@ fun TactileLedgeBox(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
     val haptics = LocalHapticFeedback.current
-    val hapticsEnabled = PromiseTheme.hapticsEnabled
-
+    val currentHapticsEnabled by rememberUpdatedState(PromiseTheme.hapticsEnabled)
     val isInteractive = (onClick != null || onLongClick != null) && enabled
-    val sinkTarget = if (isInteractive && isPressed) (ledgeHeight - 1.dp).coerceAtLeast(0.dp) else 0.dp
+
+    var sunk by remember { mutableStateOf(false) }
+    LaunchedEffect(interactionSource, isInteractive) {
+        if (!isInteractive) {
+            sunk = false
+            return@LaunchedEffect
+        }
+        var pressedAt = 0L
+        interactionSource.interactions.collect { event ->
+            when (event) {
+                is PressInteraction.Press -> {
+                    pressedAt = SystemClock.uptimeMillis()
+                    sunk = true
+                    if (currentHapticsEnabled) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                }
+
+                is PressInteraction.Release -> {
+                    val remaining = (90L - (SystemClock.uptimeMillis() - pressedAt)).coerceAtLeast(0L)
+                    if (remaining > 0L) delay(remaining)
+                    sunk = false
+                }
+
+                is PressInteraction.Cancel -> {
+                    sunk = false
+                }
+            }
+        }
+    }
+
+    val sinkTarget = if (isInteractive && sunk) ledgeHeight else 0.dp
     val pressOffset by animateDpAsState(
         targetValue = sinkTarget,
-        animationSpec = if (isPressed) {
-            tween(durationMillis = 80)
+        animationSpec = if (sunk) {
+            tween(durationMillis = 75)
         } else {
             spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow)
         },
@@ -129,14 +169,11 @@ fun TactileLedgeBox(
             indication = null,
             enabled = enabled,
             role = Role.Button,
-            onClick = {
-                if (onClick != null) {
-                    if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick()
-                }
-            },
+            onClick = { onClick?.invoke() },
             onLongClick = {
-                if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                if (currentHapticsEnabled) {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                }
                 onLongClick()
             },
         )
@@ -146,10 +183,7 @@ fun TactileLedgeBox(
             indication = null,
             enabled = enabled,
             role = Role.Button,
-            onClick = {
-                if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
-            },
+            onClick = onClick,
         )
 
         else -> Modifier
@@ -186,7 +220,7 @@ fun TactileLedgeBox(
                     cornerRadius = CornerRadius(innerRadius, innerRadius),
                 )
             }
-            .offset { IntOffset(0, pressOffset.roundToPx()) }
+            .graphicsLayer { translationY = pressOffset.toPx() }
             .padding(bottom = ledgeHeight)
             .padding(contentPadding),
         contentAlignment = contentAlignment,
@@ -207,10 +241,11 @@ fun PromisePrimaryButton(
         fillColor = if (enabled) colors.paper else colors.slateRaised,
         ledgeColor = if (enabled) colors.paperLedge else colors.slateLedge,
         cornerRadius = 999.dp,
-        ledgeHeight = 4.5.dp,
+        ledgeHeight = PromiseLedge.card,
         onClick = onClick,
         enabled = enabled,
         contentAlignment = Alignment.Center,
+        contentPadding = PaddingValues(horizontal = 20.dp),
         modifier = modifier
             .fillMaxWidth()
             .height(56.dp),
@@ -223,6 +258,8 @@ fun PromisePrimaryButton(
                 text = text,
                 style = PromiseTheme.typography.button,
                 color = if (enabled) colors.inkNight else colors.textTertiary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             trailingIcon?.invoke()
         }
@@ -234,22 +271,32 @@ fun PromiseSecondaryButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val colors = PromiseTheme.colors
     Box(
-        modifier = modifier
-            .height(38.dp)
-            .clip(PromiseShapes.pill)
-            .background(colors.slateRaised)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp),
+        modifier = modifier.heightIn(min = PromiseLayout.minTouch),
         contentAlignment = Alignment.Center,
     ) {
-        PromiseText(
-            text = text,
-            style = PromiseTheme.typography.sectionLabel.copy(fontSize = PromiseTheme.typography.body.fontSize),
-            color = colors.paper,
-        )
+        TactileLedgeBox(
+            fillColor = if (enabled) colors.slateRaised else colors.drawerPanel,
+            ledgeColor = if (enabled) colors.slateLedge else colors.inkNight,
+            cornerRadius = 999.dp,
+            ledgeHeight = PromiseLedge.chip,
+            onClick = onClick,
+            enabled = enabled,
+            contentAlignment = Alignment.Center,
+            contentPadding = PaddingValues(horizontal = 18.dp),
+            modifier = Modifier.height(40.dp),
+        ) {
+            PromiseText(
+                text = text,
+                style = PromiseTheme.typography.meta,
+                color = if (enabled) colors.paper else colors.textTertiary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -258,7 +305,7 @@ fun PromiseOutlinedCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+    contentPadding: PaddingValues = PromiseLayout.rowPadding,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val colors = PromiseTheme.colors
@@ -266,8 +313,8 @@ fun PromiseOutlinedCard(
         fillColor = colors.inkNight,
         ledgeColor = colors.slateRaised,
         cornerRadius = PromiseShapes.cardRadius,
-        ledgeHeight = 4.5.dp,
-        strokeWidth = 1.5.dp,
+        ledgeHeight = PromiseLedge.card,
+        strokeWidth = PromiseLedge.stroke,
         onClick = onClick,
         onLongClick = onLongClick,
         contentPadding = contentPadding,
@@ -276,20 +323,59 @@ fun PromiseOutlinedCard(
     )
 }
 
+/**
+ * Flat non-interactive outlined row (zero bottom ledge) for read-only metadata,
+ * locked levels, and informational lists so non-tappable items never masquerade as buttons.
+ */
 @Composable
-fun PromisePromoCard(
+fun PromiseInfoRow(
     modifier: Modifier = Modifier,
-    contentPadding: PaddingValues = PaddingValues(18.dp),
+    fillColor: Color = PromiseTheme.colors.inkNight,
+    borderColor: Color = PromiseTheme.colors.slateRaised,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
     content: @Composable BoxScope.() -> Unit,
 ) {
     Box(
         modifier = modifier
             .fillMaxWidth()
             .clip(PromiseShapes.card)
-            .background(PromiseTheme.colors.violetDeep)
+            .background(fillColor)
+            .border(width = PromiseLedge.stroke, color = borderColor, shape = PromiseShapes.card)
             .padding(contentPadding),
+        contentAlignment = Alignment.CenterStart,
         content = content,
     )
+}
+
+@Composable
+fun PromisePromoCard(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    contentPadding: PaddingValues = PaddingValues(18.dp),
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val colors = PromiseTheme.colors
+    if (onClick != null) {
+        TactileLedgeBox(
+            fillColor = colors.violetDeep,
+            ledgeColor = colors.violetDeepTrack,
+            cornerRadius = PromiseShapes.cardRadius,
+            ledgeHeight = PromiseLedge.card,
+            onClick = onClick,
+            contentPadding = contentPadding,
+            modifier = modifier.fillMaxWidth(),
+            content = content,
+        )
+    } else {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .clip(PromiseShapes.card)
+                .background(colors.violetDeep)
+                .padding(contentPadding),
+            content = content,
+        )
+    }
 }
 
 @Composable
@@ -304,7 +390,7 @@ fun PromiseChip(
         fillColor = colors.slateRaised,
         ledgeColor = colors.slateLedge,
         cornerRadius = 999.dp,
-        ledgeHeight = 4.dp,
+        ledgeHeight = PromiseLedge.chip,
         onClick = onClick,
         contentPadding = PaddingValues(start = 11.dp, end = 16.dp),
         contentAlignment = Alignment.Center,
@@ -320,6 +406,179 @@ fun PromiseChip(
                 style = PromiseTheme.typography.meta.copy(fontSize = PromiseTheme.typography.body.fontSize),
                 color = colors.paper,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * Unified compact tactile option pill replacing inline deadline/filter/choice pills across screens.
+ */
+@Composable
+fun PromiseOptionPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    accentColor: Color = PromiseTheme.colors.paper,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+) {
+    val colors = PromiseTheme.colors
+    val fill = if (selected) accentColor else colors.slateRaised
+    val ledge = if (selected) {
+        if (accentColor == colors.paper) colors.paperLedge else accentColor.solidBlockLedge()
+    } else {
+        colors.slateLedge
+    }
+    val textColor = if (selected) colors.inkNight else colors.paper
+
+    Box(
+        modifier = modifier.heightIn(min = PromiseLayout.minTouch),
+        contentAlignment = Alignment.Center,
+    ) {
+        TactileLedgeBox(
+            fillColor = fill,
+            ledgeColor = ledge,
+            cornerRadius = 999.dp,
+            ledgeHeight = PromiseLedge.compact,
+            onClick = onClick,
+            contentAlignment = Alignment.Center,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
+            modifier = Modifier.heightIn(min = 38.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                leadingIcon?.invoke()
+                PromiseText(
+                    text = label,
+                    style = PromiseTheme.typography.meta,
+                    color = textColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                trailingIcon?.invoke()
+            }
+        }
+    }
+}
+
+/**
+ * Standard 56dp top bar with 48dp leading/trailing touch slots and centered Bricolage title.
+ */
+@Composable
+fun PromiseTopBar(
+    title: String,
+    modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
+    backContentDescription: String = "Back",
+    leadingSlot: (@Composable BoxScope.() -> Unit)? = null,
+    trailingSlot: (@Composable BoxScope.() -> Unit)? = null,
+) {
+    val type = PromiseTheme.typography
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(PromiseLayout.topBarHeight)
+            .padding(horizontal = 8.dp),
+    ) {
+        when {
+            leadingSlot != null -> Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .heightIn(min = PromiseLayout.minTouch),
+                contentAlignment = Alignment.CenterStart,
+                content = leadingSlot,
+            )
+
+            onBack != null -> Box(
+                modifier = Modifier
+                    .size(PromiseLayout.minTouch)
+                    .align(Alignment.CenterStart)
+                    .semantics { contentDescription = backContentDescription }
+                    .clickable(role = Role.Button, onClick = onBack),
+                contentAlignment = Alignment.Center,
+            ) {
+                PromiseMinimalIcon(icon = MinimalIcon.Back, size = 24.dp)
+            }
+        }
+
+        PromiseText(
+            text = title,
+            style = type.title,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = 56.dp),
+        )
+
+        if (trailingSlot != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .heightIn(min = PromiseLayout.minTouch),
+                contentAlignment = Alignment.CenterEnd,
+                content = trailingSlot,
+            )
+        }
+    }
+}
+
+/**
+ * Standard section header (Figtree SemiBold 15sp textSecondary) with optional 48dp trailing action.
+ */
+@Composable
+fun PromiseSectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    actionColor: Color = PromiseTheme.colors.violet,
+    onActionClick: (() -> Unit)? = null,
+    trailingContent: (@Composable () -> Unit)? = null,
+) {
+    val colors = PromiseTheme.colors
+    val type = PromiseTheme.typography
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PromiseText(
+            text = title,
+            style = type.sectionLabel,
+            color = colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        when {
+            trailingContent != null -> trailingContent()
+            actionLabel != null && onActionClick != null -> Box(
+                modifier = Modifier
+                    .heightIn(min = PromiseLayout.minTouch)
+                    .clickable(role = Role.Button, onClick = onActionClick)
+                    .padding(horizontal = 6.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                PromiseText(
+                    text = actionLabel,
+                    style = type.meta,
+                    color = actionColor,
+                    maxLines = 1,
+                )
+            }
+
+            actionLabel != null -> PromiseText(
+                text = actionLabel,
+                style = type.meta,
+                color = colors.textTertiary,
+                maxLines = 1,
             )
         }
     }
@@ -334,35 +593,54 @@ fun PromiseBookTile(
     modifier: Modifier = Modifier,
 ) {
     val ink = PromiseTheme.colors.inkNight
+    val spineColor = fillColor.solidBlockLedge()
     TactileLedgeBox(
         fillColor = fillColor,
-        ledgeColor = fillColor.solidBlockLedge(),
+        ledgeColor = spineColor,
         cornerRadius = PromiseShapes.blockRadius,
-        ledgeHeight = 4.dp,
+        ledgeHeight = PromiseLedge.chip,
         onClick = onClick,
-        contentPadding = PaddingValues(horizontal = 15.dp, vertical = 14.dp),
-        modifier = modifier,
+        contentPadding = PaddingValues(0.dp),
+        modifier = modifier.heightIn(min = 84.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            PromiseText(
-                text = title,
-                style = PromiseTheme.typography.title,
-                color = ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            PromiseText(
-                text = subtitle,
-                style = PromiseTheme.typography.meta,
-                color = ink.copy(alpha = 0.68f),
-                maxLines = 1,
-            )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 80.dp)
+                .clip(PromiseShapes.block)
+                .drawBehind {
+                    drawRect(
+                        color = spineColor,
+                        topLeft = Offset.Zero,
+                        size = Size(4.dp.toPx(), size.height),
+                    )
+                }
+                .padding(start = 18.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                PromiseText(
+                    text = title,
+                    style = PromiseTheme.typography.title,
+                    color = ink,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                PromiseText(
+                    text = subtitle,
+                    style = PromiseTheme.typography.meta,
+                    color = ink.copy(alpha = 0.68f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
 
 /**
- * Right-aligned 26dp completion ring (never placed on the left).
+ * Right-aligned exact 26dp completion ring (never placed on the left) with inset 2.5dp stroke
+ * and crisp spring scale entrance for the checkmark.
  */
 @Composable
 fun PromiseCompletionRing(
@@ -375,6 +653,19 @@ fun PromiseCompletionRing(
         animationSpec = tween(150),
         label = "ring_fill",
     )
+    val checkScale = remember { Animatable(if (checked) 1f else 0.4f) }
+    LaunchedEffect(checked) {
+        if (checked) {
+            checkScale.snapTo(0.4f)
+            checkScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+            )
+        } else {
+            checkScale.snapTo(0.4f)
+        }
+    }
+
     Box(
         modifier = modifier
             .size(26.dp)
@@ -382,8 +673,10 @@ fun PromiseCompletionRing(
                 stateDescription = if (checked) "Completed" else "Incomplete"
             }
             .drawBehind {
-                drawCircle(color = fill)
-                drawCircle(color = colors.violet, style = Stroke(width = 2.4.dp.toPx()))
+                val sw = 2.5.dp.toPx()
+                val radius = (size.minDimension - sw) / 2f
+                drawCircle(color = fill, radius = radius)
+                drawCircle(color = colors.violet, radius = radius, style = Stroke(width = sw))
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -391,7 +684,11 @@ fun PromiseCompletionRing(
             PromiseMinimalIcon(
                 icon = MinimalIcon.Check,
                 tint = colors.inkNight,
-                size = 16.dp,
+                size = 15.dp,
+                modifier = Modifier.graphicsLayer {
+                    scaleX = checkScale.value
+                    scaleY = checkScale.value
+                },
             )
         }
     }
@@ -451,6 +748,10 @@ fun PromiseSwitch(
     }
 }
 
+/**
+ * Pill progress bar that keeps zero truly empty and ensures any non-zero progress renders
+ * at least a full circular pill (`width >= height`) so low percentages never collapse into slivers.
+ */
 @Composable
 fun PromiseProgressBar(
     progress: Float,
@@ -465,23 +766,25 @@ fun PromiseProgressBar(
         animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow),
         label = "progress_fill",
     )
-    Box(
+    Canvas(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
             .semantics {
                 progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f)
-            }
-            .clip(CircleShape)
-            .background(trackColor),
+            },
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxHeight()
-                .fillMaxWidth(animated)
-                .clip(CircleShape)
-                .background(fillColor),
-        )
+        val r = size.height / 2f
+        val corner = CornerRadius(r, r)
+        drawRoundRect(color = trackColor, size = size, cornerRadius = corner)
+        if (clamped > 0f && animated > 0.001f) {
+            val fillWidth = (size.width * animated).coerceAtLeast(size.height).coerceAtMost(size.width)
+            drawRoundRect(
+                color = fillColor,
+                size = Size(fillWidth, size.height),
+                cornerRadius = corner,
+            )
+        }
     }
 }
 
@@ -528,10 +831,21 @@ private fun RowScope.NavSlot(
         NavTabIcon.ProjectsTarget -> "Projects"
         NavTabIcon.ProgressTrophy -> "Progress"
     }
+    val iconScale = remember { Animatable(1f) }
+    LaunchedEffect(selected) {
+        if (selected) {
+            iconScale.snapTo(0.86f)
+            iconScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
+            )
+        }
+    }
+
     Box(
         modifier = Modifier
             .weight(1f)
-            .size(48.dp)
+            .size(PromiseLayout.minTouch)
             .semantics {
                 contentDescription = tabLabel
                 semanticsSelected = selected
@@ -539,6 +853,14 @@ private fun RowScope.NavSlot(
             .clickable(role = Role.Tab, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        PromiseNavIcon(tab = tab, selected = selected, size = 27.dp)
+        PromiseNavIcon(
+            tab = tab,
+            selected = selected,
+            size = 27.dp,
+            modifier = Modifier.graphicsLayer {
+                scaleX = iconScale.value
+                scaleY = iconScale.value
+            },
+        )
     }
 }

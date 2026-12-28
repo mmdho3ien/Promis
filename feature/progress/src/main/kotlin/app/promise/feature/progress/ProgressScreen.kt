@@ -134,36 +134,32 @@ fun ProgressScreen(
             )
         }
 
-        AnimatedVisibility(
-            visible = state.toast != null,
-            enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(tween(150)),
-            exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(tween(150)),
+        app.promise.core.designsystem.component.PromiseToastHost(
+            toast = state.toast,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 24.dp),
-        ) {
-            state.toast?.let { toast ->
-                val accent = when (toast.tone) {
-                    ProgressToastTone.XP_GAIN -> colors.xpBlue
-                    ProgressToastTone.WARNING -> colors.streakOrange
-                    ProgressToastTone.INFO -> colors.paper
-                }
-                PromiseFeedbackPill(
-                    text = toast.message,
-                    accentColor = accent,
-                    leadingIcon = when (toast.tone) {
-                        ProgressToastTone.XP_GAIN -> {
-                            { PromiseFlatBoltIcon(color = colors.xpBlue, size = 18.dp) }
-                        }
-
-                        ProgressToastTone.WARNING -> {
-                            { PromiseStickerIcon(StickerIcon.Flame, colors.streakOrange, size = 18.dp) }
-                        }
-
-                        ProgressToastTone.INFO -> null
-                    },
-                )
+        ) { toast ->
+            val accent = when (toast.tone) {
+                ProgressToastTone.XP_GAIN -> colors.xpBlue
+                ProgressToastTone.WARNING -> colors.streakOrange
+                ProgressToastTone.INFO -> colors.paper
             }
+            PromiseFeedbackPill(
+                text = toast.message,
+                accentColor = accent,
+                leadingIcon = when (toast.tone) {
+                    ProgressToastTone.XP_GAIN -> {
+                        { PromiseFlatBoltIcon(color = colors.xpBlue, size = 18.dp) }
+                    }
+
+                    ProgressToastTone.WARNING -> {
+                        { PromiseStickerIcon(StickerIcon.Flame, colors.streakOrange, size = 18.dp) }
+                    }
+
+                    ProgressToastTone.INFO -> null
+                },
+            )
         }
 
         ProgressModalHost(state = state, onIntent = onIntent)

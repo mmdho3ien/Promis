@@ -3,11 +3,15 @@ package app.promise.navigation
 import android.content.Context
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +31,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -34,35 +39,44 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.promise.core.data.auth.AuthState
 import app.promise.core.data.repository.PromiseCelebrationEvent
 import app.promise.core.data.sync.SyncStatus
+import app.promise.core.designsystem.component.LocalPromiseOverlayHost
 import app.promise.core.designsystem.component.PromiseBottomNav
 import app.promise.core.designsystem.component.PromiseCelebrationOverlay
+import app.promise.core.designsystem.component.PromiseDestructiveButton
 import app.promise.core.designsystem.component.PromiseFeedbackPill
 import app.promise.core.designsystem.component.PromiseOutlinedCard
+import app.promise.core.designsystem.component.PromiseOverlayHost
 import app.promise.core.designsystem.component.PromisePromoCard
 import app.promise.core.designsystem.component.PromiseRankCrest
 import app.promise.core.designsystem.component.PromiseSecondaryButton
+import app.promise.core.designsystem.component.PromiseSheetHeader
+import app.promise.core.designsystem.component.PromiseSheetModal
 import app.promise.core.designsystem.component.PromiseSwitch
 import app.promise.core.designsystem.component.PromiseText
+import app.promise.core.designsystem.component.PromiseToastHost
+import app.promise.core.designsystem.component.PromiseTopBar
 import app.promise.core.designsystem.component.rankCrestPaletteForLevel
+import app.promise.core.designsystem.component.rememberPromiseOverlayHostState
 import app.promise.core.designsystem.icon.MinimalIcon
 import app.promise.core.designsystem.icon.NavTabIcon
 import app.promise.core.designsystem.icon.PromiseMinimalIcon
 import app.promise.core.designsystem.icon.PromiseStickerIcon
 import app.promise.core.designsystem.icon.StickerIcon
 import app.promise.core.designsystem.sound.PromiseSoundCue
+import app.promise.core.designsystem.theme.PromiseLayout
 import app.promise.core.designsystem.theme.PromiseTheme
 import app.promise.core.domain.achievement.AchievementCategory
 import app.promise.core.domain.quest.ChestReward
@@ -95,6 +109,10 @@ fun PromiseAppShell(
         soundEffectsEnabled = shellState.preferences.soundEffectsEnabled,
     ) {
         val colors = PromiseTheme.colors
+        val overlayHostState = rememberPromiseOverlayHostState()
+        val tabStateHolder = rememberSaveableStateHolder()
+        val slideOffsetPx = with(LocalDensity.current) { 24.dp.roundToPx() }
+
         var selectedTab by rememberSaveable { mutableStateOf(NavTabIcon.TodayFlame) }
         var overlay by rememberSaveable { mutableStateOf(OverlayScreen.None) }
         var focusTimerTrigger by rememberSaveable { mutableIntStateOf(0) }
@@ -128,143 +146,174 @@ fun PromiseAppShell(
             }
         }
 
-        Box(
-            modifier = modifier
-                .fillMaxSize()
-                .background(colors.inkNight)
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .windowInsetsPadding(WindowInsets.navigationBars),
-        ) {
-            when (overlay) {
-                OverlayScreen.Routines -> {
-                    RoutinesRoute(onBack = { overlay = OverlayScreen.None })
-                }
-
-                OverlayScreen.Settings -> {
-                    SettingsScreen(
-                        state = shellState,
-                        onBack = { overlay = OverlayScreen.None },
-                        onToggleHaptics = viewModel::setHapticFeedback,
-                        onToggleSounds = viewModel::setSoundEffects,
-                        onToggleTestMode = viewModel::setTestModeEnabled,
-                        onOpenTestLab = { overlay = OverlayScreen.TestMode },
-                        onSyncNow = viewModel::triggerManualSync,
-                        onSignIn = viewModel::signInWithGoogle,
-                        onSignOut = viewModel::signOut,
-                        onDismissAuthMessage = viewModel::dismissAuthMessage,
-                    )
-                }
-
-                OverlayScreen.TestMode -> {
-                    TestModeScreen(
-                        snapshot = shellState.testMode,
-                        feedback = shellState.testModeFeedback,
-                        isBusy = shellState.isTestActionRunning,
-                        onBack = { overlay = OverlayScreen.Settings },
-                        onDismissFeedback = viewModel::dismissTestModeFeedback,
-                        onJumpToScreen = { destination ->
-                            when (destination) {
-                                TestJumpDestination.Today -> {
-                                    selectedTab = NavTabIcon.TodayFlame
-                                    overlay = OverlayScreen.None
-                                }
-                                TestJumpDestination.Routines -> {
-                                    overlay = OverlayScreen.Routines
-                                }
-                                TestJumpDestination.Study -> {
-                                    selectedTab = NavTabIcon.StudyBook
-                                    overlay = OverlayScreen.None
-                                }
-                                TestJumpDestination.FocusTimer -> {
-                                    focusTimerTrigger++
-                                    selectedTab = NavTabIcon.StudyBook
-                                    overlay = OverlayScreen.None
-                                }
-                                TestJumpDestination.Projects -> {
-                                    selectedTab = NavTabIcon.ProjectsTarget
-                                    overlay = OverlayScreen.None
-                                }
-                                TestJumpDestination.Progress -> {
-                                    selectedTab = NavTabIcon.ProgressTrophy
-                                    overlay = OverlayScreen.None
-                                }
-                            }
-                        },
-                        onAdvanceDays = viewModel::advanceDaysAndRollover,
-                        onJumpNextSaturday = viewModel::jumpToNextSaturdayAndRollover,
-                        onResetClock = viewModel::resetClockToLive,
-                        onQualifyNormalStreak = viewModel::qualifyNormalStreakToday,
-                        onQualifySuperStreak = viewModel::qualifySuperStreakToday,
-                        onSetStreakDays = viewModel::setMainStreakDays,
-                        onSetFreezes = viewModel::setFreezeWallets,
-                        onToggleBooster = viewModel::toggle2xBooster,
-                        onGrantXp = viewModel::grantTestXp,
-                        onJumpNextRank = viewModel::jumpToNextRank,
-                        onCompleteWeeklyQuests = viewModel::completeAllWeeklyQuests,
-                        onPreviewRankUp = viewModel::previewRankUp,
-                        onPreviewAchievement = viewModel::previewAchievement,
-                        onPreviewProjectCleared = viewModel::previewProjectCleared,
-                        onPreviewWeeklyChest = viewModel::previewWeeklyChest,
-                        onSeedDemoWorkspace = viewModel::seedFullDemoWorkspace,
-                        onWipeLocalData = viewModel::wipeAllLocalData,
-                    )
-                }
-
-                OverlayScreen.None -> {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            when (selectedTab) {
-                                NavTabIcon.TodayFlame -> TodayRoute(
-                                    onOpenRoutines = { overlay = OverlayScreen.Routines },
-                                    onOpenSettings = { overlay = OverlayScreen.Settings },
-                                    onStartFocus = {
-                                        focusTimerTrigger++
-                                        selectedTab = NavTabIcon.StudyBook
-                                    },
-                                )
-
-                                NavTabIcon.StudyBook -> StudyRoute(
-                                    openFocusTimerRequestId = focusTimerTrigger,
-                                )
-                                NavTabIcon.ProjectsTarget -> ProjectsRoute()
-                                NavTabIcon.ProgressTrophy -> ProgressRoute()
-                            }
-                        }
-
-                        PromiseBottomNav(
-                            selectedTab = selectedTab,
-                            onSelectTab = { selectedTab = it },
-                        )
-                    }
-                }
-            }
-
-            AnimatedVisibility(
-                visible = showExitHint,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 76.dp),
+        CompositionLocalProvider(LocalPromiseOverlayHost provides overlayHostState) {
+            Box(
+                modifier = modifier
+                    .fillMaxSize()
+                    .background(colors.inkNight),
             ) {
+                // Layer 1: Inset-bounded app shell & bottom navigation
                 Box(
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .background(colors.slateRaised)
-                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .windowInsetsPadding(WindowInsets.navigationBars),
                 ) {
-                    PromiseText(
-                        text = "Tap back again to exit",
-                        style = PromiseTheme.typography.meta,
-                        color = colors.paper,
+                    AnimatedContent(
+                        targetState = overlay,
+                        transitionSpec = {
+                            val enteringOverlay = targetState != OverlayScreen.None &&
+                                (initialState == OverlayScreen.None || targetState == OverlayScreen.TestMode)
+                            if (enteringOverlay) {
+                                (fadeIn(tween(160)) + slideInHorizontally(tween(180)) { slideOffsetPx }) togetherWith
+                                    (fadeOut(tween(120)) + slideOutHorizontally(tween(160)) { -slideOffsetPx / 2 })
+                            } else {
+                                (fadeIn(tween(160)) + slideInHorizontally(tween(180)) { -slideOffsetPx }) togetherWith
+                                    (fadeOut(tween(120)) + slideOutHorizontally(tween(160)) { slideOffsetPx / 2 })
+                            }
+                        },
+                        label = "shell_overlay_transition",
+                    ) { currentOverlay ->
+                        when (currentOverlay) {
+                            OverlayScreen.Routines -> {
+                                RoutinesRoute(onBack = { overlay = OverlayScreen.None })
+                            }
+
+                            OverlayScreen.Settings -> {
+                                SettingsScreen(
+                                    state = shellState,
+                                    onBack = { overlay = OverlayScreen.None },
+                                    onToggleHaptics = viewModel::setHapticFeedback,
+                                    onToggleSounds = viewModel::setSoundEffects,
+                                    onToggleTestMode = viewModel::setTestModeEnabled,
+                                    onOpenTestLab = { overlay = OverlayScreen.TestMode },
+                                    onSyncNow = viewModel::triggerManualSync,
+                                    onSignIn = viewModel::signInWithGoogle,
+                                    onSignOut = viewModel::signOut,
+                                    onDismissAuthMessage = viewModel::dismissAuthMessage,
+                                )
+                            }
+
+                            OverlayScreen.TestMode -> {
+                                TestModeScreen(
+                                    snapshot = shellState.testMode,
+                                    feedback = shellState.testModeFeedback,
+                                    isBusy = shellState.isTestActionRunning,
+                                    onBack = { overlay = OverlayScreen.Settings },
+                                    onDismissFeedback = viewModel::dismissTestModeFeedback,
+                                    onJumpToScreen = { destination ->
+                                        when (destination) {
+                                            TestJumpDestination.Today -> {
+                                                selectedTab = NavTabIcon.TodayFlame
+                                                overlay = OverlayScreen.None
+                                            }
+                                            TestJumpDestination.Routines -> {
+                                                overlay = OverlayScreen.Routines
+                                            }
+                                            TestJumpDestination.Study -> {
+                                                selectedTab = NavTabIcon.StudyBook
+                                                overlay = OverlayScreen.None
+                                            }
+                                            TestJumpDestination.FocusTimer -> {
+                                                focusTimerTrigger++
+                                                selectedTab = NavTabIcon.StudyBook
+                                                overlay = OverlayScreen.None
+                                            }
+                                            TestJumpDestination.Projects -> {
+                                                selectedTab = NavTabIcon.ProjectsTarget
+                                                overlay = OverlayScreen.None
+                                            }
+                                            TestJumpDestination.Progress -> {
+                                                selectedTab = NavTabIcon.ProgressTrophy
+                                                overlay = OverlayScreen.None
+                                            }
+                                        }
+                                    },
+                                    onAdvanceDays = viewModel::advanceDaysAndRollover,
+                                    onJumpNextSaturday = viewModel::jumpToNextSaturdayAndRollover,
+                                    onResetClock = viewModel::resetClockToLive,
+                                    onQualifyNormalStreak = viewModel::qualifyNormalStreakToday,
+                                    onQualifySuperStreak = viewModel::qualifySuperStreakToday,
+                                    onSetStreakDays = viewModel::setMainStreakDays,
+                                    onSetFreezes = viewModel::setFreezeWallets,
+                                    onToggleBooster = viewModel::toggle2xBooster,
+                                    onGrantXp = viewModel::grantTestXp,
+                                    onJumpNextRank = viewModel::jumpToNextRank,
+                                    onCompleteWeeklyQuests = viewModel::completeAllWeeklyQuests,
+                                    onPreviewRankUp = viewModel::previewRankUp,
+                                    onPreviewAchievement = viewModel::previewAchievement,
+                                    onPreviewProjectCleared = viewModel::previewProjectCleared,
+                                    onPreviewWeeklyChest = viewModel::previewWeeklyChest,
+                                    onSeedDemoWorkspace = viewModel::seedFullDemoWorkspace,
+                                    onWipeLocalData = viewModel::wipeAllLocalData,
+                                )
+                            }
+
+                            OverlayScreen.None -> {
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        AnimatedContent(
+                                            targetState = selectedTab,
+                                            transitionSpec = {
+                                                fadeIn(tween(120)) togetherWith fadeOut(tween(120))
+                                            },
+                                            label = "shell_tab_crossfade",
+                                        ) { tab ->
+                                            tabStateHolder.SaveableStateProvider(tab) {
+                                                when (tab) {
+                                                    NavTabIcon.TodayFlame -> TodayRoute(
+                                                        onOpenRoutines = { overlay = OverlayScreen.Routines },
+                                                        onOpenSettings = { overlay = OverlayScreen.Settings },
+                                                        onStartFocus = {
+                                                            focusTimerTrigger++
+                                                            selectedTab = NavTabIcon.StudyBook
+                                                        },
+                                                    )
+
+                                                    NavTabIcon.StudyBook -> StudyRoute(
+                                                        openFocusTimerRequestId = focusTimerTrigger,
+                                                    )
+
+                                                    NavTabIcon.ProjectsTarget -> ProjectsRoute()
+                                                    NavTabIcon.ProgressTrophy -> ProgressRoute()
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    PromiseBottomNav(
+                                        selectedTab = selectedTab,
+                                        onSelectTab = { selectedTab = it },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Layer 2: Root Overlay Host for all PromiseSheetModals (covers bottom nav & system bars)
+                PromiseOverlayHost(state = overlayHostState)
+
+                // Layer 3: Double-back Exit Hint Pill
+                PromiseToastHost(
+                    toast = if (showExitHint) "Tap back again to exit" else null,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(bottom = 76.dp, start = 16.dp, end = 16.dp),
+                ) { hint ->
+                    PromiseFeedbackPill(
+                        text = hint,
+                        accentColor = colors.paper,
                     )
                 }
-            }
 
-            GlobalCelebrationHost(
-                celebration = shellState.activeCelebration,
-                onDismiss = viewModel::dismissCelebration,
-            )
+                // Layer 4: Full-screen Global Celebration Overlay (highest Back priority)
+                GlobalCelebrationHost(
+                    celebration = shellState.activeCelebration,
+                    onDismiss = viewModel::dismissCelebration,
+                )
+            }
         }
     }
 }
@@ -424,6 +473,11 @@ private fun SettingsScreen(
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
     val context = LocalContext.current
+    var showSignOutConfirm by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = showSignOutConfirm) {
+        showSignOutConfirm = false
+    }
 
     LaunchedEffect(state.authMessage) {
         if (state.authMessage != null) {
@@ -433,47 +487,29 @@ private fun SettingsScreen(
     }
 
     val syncSubtitle = when (val auth = state.authState) {
-        is AuthState.Unavailable -> "Offline-first Room DB · Add Firebase to enable cloud sync"
-        AuthState.SignedOut -> "Offline-first Room DB · Sign in for cloud backup"
+        is AuthState.Unavailable -> "Saved on this device"
+        AuthState.SignedOut -> "Saved on this device · Sign in to back up"
         is AuthState.SignedIn -> when (val sync = state.syncStatus) {
-            SyncStatus.Syncing -> "Syncing to Firestore..."
-            is SyncStatus.Idle -> "Backed up · ${auth.user.email ?: auth.user.uid}"
-            is SyncStatus.OfflinePending -> "${sync.pendingCount} changes queued offline"
-            is SyncStatus.Error -> "Will retry automatically · ${sync.pendingCount} queued"
-            SyncStatus.LocalOnly -> "Signed in · ${auth.user.email ?: auth.user.uid}"
+            SyncStatus.Syncing -> "Backing up..."
+            is SyncStatus.Idle -> "Backed up · ${auth.user.email ?: "Signed in"}"
+            is SyncStatus.OfflinePending -> "${sync.pendingCount} changes waiting for connection"
+            is SyncStatus.Error -> "Will retry automatically · ${sync.pendingCount} waiting"
+            SyncStatus.LocalOnly -> "Signed in · ${auth.user.email ?: "Cloud backup ready"}"
         }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .padding(horizontal = 8.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .align(Alignment.CenterStart)
-                        .semantics { contentDescription = "Back" }
-                        .clickable(onClick = onBack),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    PromiseMinimalIcon(icon = MinimalIcon.Back, size = 24.dp)
-                }
-                PromiseText(
-                    text = "Settings",
-                    style = type.title,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-            }
+            PromiseTopBar(
+                title = "Settings",
+                onBack = onBack,
+            )
 
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp),
             ) {
                 PromisePromoCard(contentPadding = PaddingValues(16.dp)) {
                     Row(
@@ -481,11 +517,19 @@ private fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        PromiseStickerIcon(
-                            icon = StickerIcon.Ticket,
-                            accentColor = colors.violetIcon,
-                            size = 40.dp,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(colors.violetDeepTrack),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            PromiseMinimalIcon(
+                                icon = MinimalIcon.Cloud,
+                                tint = colors.violetIcon,
+                                size = 24.dp,
+                            )
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             PromiseText(text = "Cloud backup", style = type.title)
                             PromiseText(
@@ -501,16 +545,16 @@ private fun SettingsScreen(
                     }
                 }
 
-                Spacer(Modifier.height(26.dp))
+                Spacer(Modifier.height(PromiseLayout.sectionGap))
                 PromiseText(
                     text = "YOU",
                     style = type.overlineCaps,
                     color = colors.textTertiary,
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
-                Spacer(Modifier.height(10.dp))
-                val accountClick = when (state.authState) {
-                    is AuthState.SignedIn -> onSignOut
+                Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+                val accountClick: () -> Unit = when (state.authState) {
+                    is AuthState.SignedIn -> ({ showSignOutConfirm = true })
                     AuthState.SignedOut -> ({ onSignIn(context) })
                     is AuthState.Unavailable -> onSyncNow
                 }
@@ -531,7 +575,7 @@ private fun SettingsScreen(
                                 text = when (state.authState) {
                                     is AuthState.SignedIn -> "${user?.email ?: "Signed in"} · Tap to sign out"
                                     AuthState.SignedOut -> "Tap to sign in with Google"
-                                    is AuthState.Unavailable -> "Local-only build (no google-services.json)"
+                                    is AuthState.Unavailable -> "Cloud backup unavailable"
                                 },
                                 style = type.body,
                                 color = colors.textSecondary,
@@ -541,21 +585,21 @@ private fun SettingsScreen(
                     }
                 }
 
-                Spacer(Modifier.height(26.dp))
+                Spacer(Modifier.height(PromiseLayout.sectionGap))
                 PromiseText(
                     text = "APP",
                     style = type.overlineCaps,
                     color = colors.textTertiary,
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
                 SettingToggleCard(
                     icon = MinimalIcon.Haptic,
                     title = "Haptic feedback",
                     checked = state.preferences.hapticFeedbackEnabled,
                     onCheckedChange = onToggleHaptics,
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(PromiseLayout.cardGap))
                 val soundPlayer = PromiseTheme.soundPlayer
                 SettingToggleCard(
                     icon = MinimalIcon.Volume,
@@ -569,14 +613,14 @@ private fun SettingsScreen(
                     },
                 )
 
-                Spacer(Modifier.height(26.dp))
+                Spacer(Modifier.height(PromiseLayout.sectionGap))
                 PromiseText(
                     text = "QA & TESTING",
                     style = type.overlineCaps,
                     color = colors.textTertiary,
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
                 SettingToggleCard(
                     icon = MinimalIcon.Swap,
                     title = "Test mode",
@@ -586,14 +630,14 @@ private fun SettingsScreen(
 
                 AnimatedVisibility(visible = state.testMode.testModeEnabled) {
                     Column {
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(PromiseLayout.cardGap))
                         val offsetText = when {
                             state.testMode.dayOffsetDays > 0 -> " · Clock +${state.testMode.dayOffsetDays}d"
                             state.testMode.dayOffsetDays < 0 -> " · Clock ${state.testMode.dayOffsetDays}d"
                             else -> ""
                         }
                         PromisePromoCard(
-                            modifier = Modifier.clickable(onClick = onOpenTestLab),
+                            onClick = onOpenTestLab,
                             contentPadding = PaddingValues(16.dp),
                         ) {
                             Row(
@@ -628,18 +672,48 @@ private fun SettingsScreen(
             }
         }
 
-        AnimatedVisibility(
-            visible = state.authMessage != null,
-            enter = fadeIn(),
-            exit = fadeOut(),
+        PromiseToastHost(
+            toast = state.authMessage,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 28.dp, start = 16.dp, end = 16.dp),
+        ) { message ->
+            PromiseFeedbackPill(
+                text = message,
+                accentColor = colors.paper,
+            )
+        }
+
+        PromiseSheetModal(
+            visible = showSignOutConfirm,
+            onDismiss = { showSignOutConfirm = false },
         ) {
-            state.authMessage?.let { message ->
-                PromiseFeedbackPill(
-                    text = message,
-                    accentColor = colors.paper,
+            PromiseSheetHeader(
+                title = "Sign out?",
+                onClose = { showSignOutConfirm = false },
+            )
+            Spacer(Modifier.height(8.dp))
+            PromiseText(
+                text = "Your tasks, streaks, and study logs stay saved on this device, but cloud backup will pause until you sign back in.",
+                style = type.body,
+                color = colors.textSecondary,
+            )
+            Spacer(Modifier.height(20.dp))
+            PromiseDestructiveButton(
+                text = "Sign out",
+                onClick = {
+                    showSignOutConfirm = false
+                    onSignOut()
+                },
+            )
+            Spacer(Modifier.height(10.dp))
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                PromiseSecondaryButton(
+                    text = "Cancel",
+                    onClick = { showSignOutConfirm = false },
                 )
             }
         }

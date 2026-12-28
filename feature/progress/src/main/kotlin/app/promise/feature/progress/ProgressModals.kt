@@ -17,6 +17,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,21 +60,27 @@ internal fun ProgressModalHost(
     modifier: Modifier = Modifier,
 ) {
     val modal = state.activeModal
+    var lastModal by remember { mutableStateOf<ProgressModal>(ProgressModal.None) }
+    val shown = if (modal != ProgressModal.None) modal else lastModal
+    SideEffect {
+        if (modal != ProgressModal.None) lastModal = modal
+    }
+
     PromiseSheetModal(
         visible = modal != ProgressModal.None,
         onDismiss = { onIntent(ProgressIntent.DismissModal) },
         modifier = modifier,
     ) {
-        when (modal) {
+        when (val active = shown) {
             ProgressModal.None -> Unit
 
             is ProgressModal.ConfirmReroll -> ConfirmRerollSheetContent(
-                quest = modal.quest,
+                quest = active.quest,
                 onIntent = onIntent,
             )
 
             is ProgressModal.AchievementDetail -> AchievementDetailSheetContent(
-                progress = modal.progress,
+                progress = active.progress,
                 onClose = { onIntent(ProgressIntent.DismissModal) },
             )
 

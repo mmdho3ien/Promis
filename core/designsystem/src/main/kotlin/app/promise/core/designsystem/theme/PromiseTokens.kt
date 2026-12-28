@@ -52,7 +52,7 @@ data class PromiseColorScheme(
     val mintSoft: Color = Color(0xFF75E3BE),
     val rose: Color = Color(0xFFFF6A6B),
     val sun: Color = Color(0xFFF3B440),
-    val bubblegum: Color = Color(0xFFFF8AC8),
+    val bubblegum: Color = Color(0xFFFFBAE6),
     val sky: Color = Color(0xFFB5D1FF),
 )
 
@@ -126,6 +126,21 @@ data class PromiseTypographyScheme(
         lineHeight = 31.5.sp,
         letterSpacing = (-0.56).sp,
     ),
+    val timer: TextStyle = TextStyle(
+        fontFamily = BricolageGrotesqueFamily,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 64.sp,
+        lineHeight = 68.sp,
+        letterSpacing = (-1.5).sp,
+        fontFeatureSettings = "tnum",
+    ),
+    val wheel: TextStyle = TextStyle(
+        fontFamily = BricolageGrotesqueFamily,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 48.sp,
+        lineHeight = 48.sp,
+        letterSpacing = (-0.96).sp,
+    ),
     val headline: TextStyle = TextStyle(
         fontFamily = BricolageGrotesqueFamily,
         fontWeight = FontWeight.Bold,
@@ -183,13 +198,34 @@ data class PromiseTypographyScheme(
 
 object PromiseShapes {
     val card = RoundedCornerShape(24.dp)
+    val sheet = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     val wheelBox = RoundedCornerShape(26.dp)
+    val field = RoundedCornerShape(18.dp)
     val block = RoundedCornerShape(14.dp)
     val pill = CircleShape
 
     val cardRadius: Dp = 24.dp
+    val sheetRadius: Dp = 28.dp
     val wheelBoxRadius: Dp = 26.dp
+    val fieldRadius: Dp = 18.dp
     val blockRadius: Dp = 14.dp
+}
+
+object PromiseLedge {
+    val stroke: Dp = 1.5.dp
+    val compact: Dp = 3.5.dp
+    val chip: Dp = 4.dp
+    val card: Dp = 4.5.dp
+}
+
+object PromiseLayout {
+    val screenMargin: Dp = 16.dp
+    val topBarHeight: Dp = 56.dp
+    val sectionGap: Dp = 28.dp
+    val sectionHeaderGap: Dp = 12.dp
+    val cardGap: Dp = 10.dp
+    val rowPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 16.dp)
+    val minTouch: Dp = 48.dp
 }
 
 object PromiseSpacing {

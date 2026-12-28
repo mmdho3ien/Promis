@@ -73,7 +73,9 @@ typography:
     letterSpacing: "0.05em"
 rounded:
   card: "24dp"
+  sheet: "28dp"
   wheel-box: "26dp"
+  field: "18dp"
   block: "14dp"
   pill: "999dp"
 spacing:

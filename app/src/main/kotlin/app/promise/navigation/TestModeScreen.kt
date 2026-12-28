@@ -604,20 +604,16 @@ internal fun TestModeScreen(
             }
         }
 
-        AnimatedVisibility(
-            visible = feedback != null,
-            enter = fadeIn(),
-            exit = fadeOut(),
+        app.promise.core.designsystem.component.PromiseToastHost(
+            toast = feedback,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 24.dp, start = 16.dp, end = 16.dp),
-        ) {
-            feedback?.let { msg ->
-                PromiseFeedbackPill(
-                    text = msg,
-                    accentColor = colors.mint,
-                )
-            }
+        ) { msg ->
+            PromiseFeedbackPill(
+                text = msg,
+                accentColor = colors.mint,
+            )
         }
     }
 }

@@ -114,47 +114,43 @@ fun ProjectsScreen(
         }
 
         // Transient XP / Project Clear / Rank-Up / Warning Pill
-        AnimatedVisibility(
-            visible = state.toast != null,
-            enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(tween(150)),
-            exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(tween(150)),
+        app.promise.core.designsystem.component.PromiseToastHost(
+            toast = state.toast,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 80.dp),
-        ) {
-            state.toast?.let { toast ->
-                val accent = when (toast.tone) {
-                    ProjectsToastTone.XP_GAIN -> colors.xpBlue
-                    ProjectsToastTone.PROJECT_CLEAR -> colors.sun
-                    ProjectsToastTone.RANK_UP -> colors.sun
-                    ProjectsToastTone.REVOKED -> colors.rose
-                    ProjectsToastTone.WARNING -> colors.streakOrange
-                    ProjectsToastTone.INFO -> colors.paper
-                }
-                PromiseFeedbackPill(
-                    text = toast.message,
-                    accentColor = accent,
-                    leadingIcon = when (toast.tone) {
-                        ProjectsToastTone.XP_GAIN, ProjectsToastTone.REVOKED -> {
-                            { PromiseFlatBoltIcon(color = accent, size = 18.dp) }
-                        }
-
-                        ProjectsToastTone.PROJECT_CLEAR -> {
-                            { PromiseStickerIcon(StickerIcon.Trophy, colors.sun, size = 20.dp) }
-                        }
-
-                        ProjectsToastTone.RANK_UP -> {
-                            { PromiseStickerIcon(StickerIcon.Crown, colors.sun, size = 20.dp) }
-                        }
-
-                        ProjectsToastTone.WARNING -> {
-                            { PromiseStickerIcon(StickerIcon.Flame, colors.streakOrange, size = 18.dp) }
-                        }
-
-                        ProjectsToastTone.INFO -> null
-                    },
-                )
+        ) { toast ->
+            val accent = when (toast.tone) {
+                ProjectsToastTone.XP_GAIN -> colors.xpBlue
+                ProjectsToastTone.PROJECT_CLEAR -> colors.sun
+                ProjectsToastTone.RANK_UP -> colors.sun
+                ProjectsToastTone.REVOKED -> colors.rose
+                ProjectsToastTone.WARNING -> colors.streakOrange
+                ProjectsToastTone.INFO -> colors.paper
             }
+            PromiseFeedbackPill(
+                text = toast.message,
+                accentColor = accent,
+                leadingIcon = when (toast.tone) {
+                    ProjectsToastTone.XP_GAIN, ProjectsToastTone.REVOKED -> {
+                        { PromiseFlatBoltIcon(color = accent, size = 18.dp) }
+                    }
+
+                    ProjectsToastTone.PROJECT_CLEAR -> {
+                        { PromiseStickerIcon(StickerIcon.Trophy, colors.sun, size = 20.dp) }
+                    }
+
+                    ProjectsToastTone.RANK_UP -> {
+                        { PromiseStickerIcon(StickerIcon.Crown, colors.sun, size = 20.dp) }
+                    }
+
+                    ProjectsToastTone.WARNING -> {
+                        { PromiseStickerIcon(StickerIcon.Flame, colors.streakOrange, size = 18.dp) }
+                    }
+
+                    ProjectsToastTone.INFO -> null
+                },
+            )
         }
 
         ProjectsModalHost(state = state, onIntent = onIntent)

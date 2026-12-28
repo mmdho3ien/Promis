@@ -18,6 +18,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,39 +59,45 @@ internal fun ProjectsModalHost(
     modifier: Modifier = Modifier,
 ) {
     val modal = state.activeModal
+    var lastModal by remember { mutableStateOf<ProjectsModal>(ProjectsModal.None) }
+    val shown = if (modal != ProjectsModal.None) modal else lastModal
+    SideEffect {
+        if (modal != ProjectsModal.None) lastModal = modal
+    }
+
     PromiseSheetModal(
         visible = modal != ProjectsModal.None,
         onDismiss = { onIntent(ProjectsIntent.DismissModal) },
         modifier = modifier,
     ) {
-        when (modal) {
+        when (val active = shown) {
             ProjectsModal.None -> Unit
 
             is ProjectsModal.CreateProject -> CreateProjectSheetContent(
-                modal = modal,
+                modal = active,
                 logicalDate = state.logicalDate,
                 onIntent = onIntent,
             )
 
             is ProjectsModal.EditProject -> EditProjectSheetContent(
-                modal = modal,
+                modal = active,
                 logicalDate = state.logicalDate,
                 onIntent = onIntent,
             )
 
             is ProjectsModal.AddTask -> AddTaskSheetContent(
-                modal = modal,
+                modal = active,
                 onIntent = onIntent,
             )
 
             is ProjectsModal.TaskActions -> TaskActionsSheetContent(
-                task = modal.task,
+                task = active.task,
                 logicalDate = state.logicalDate,
                 onIntent = onIntent,
             )
 
             is ProjectsModal.SignalSlotsFull -> SignalSlotsFullSheetContent(
-                task = modal.task,
+                task = active.task,
                 onIntent = onIntent,
             )
         }

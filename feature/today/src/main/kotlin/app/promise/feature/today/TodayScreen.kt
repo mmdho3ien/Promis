@@ -246,42 +246,38 @@ fun TodayScreen(
         }
 
         // Transient XP / Streak / Revocation Feedback Pill
-        AnimatedVisibility(
-            visible = state.toast != null,
-            enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(tween(150)),
-            exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(tween(150)),
+        app.promise.core.designsystem.component.PromiseToastHost(
+            toast = state.toast,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 78.dp),
-        ) {
-            state.toast?.let { toast ->
-                val accent = when (toast.tone) {
-                    TodayToastTone.XP_GAIN -> colors.xpBlue
-                    TodayToastTone.SUPER_STREAK -> colors.streakOrange
-                    TodayToastTone.RANK_UP -> colors.sun
-                    TodayToastTone.REVOKED -> colors.rose
-                    TodayToastTone.INFO -> colors.paper
-                }
-                PromiseFeedbackPill(
-                    text = toast.message,
-                    accentColor = accent,
-                    leadingIcon = when (toast.tone) {
-                        TodayToastTone.XP_GAIN, TodayToastTone.REVOKED -> {
-                            { PromiseFlatBoltIcon(color = accent, size = 18.dp) }
-                        }
-
-                        TodayToastTone.SUPER_STREAK -> {
-                            { PromiseStickerIcon(StickerIcon.Flame, colors.streakOrange, size = 20.dp) }
-                        }
-
-                        TodayToastTone.RANK_UP -> {
-                            { PromiseStickerIcon(StickerIcon.Crown, colors.sun, size = 20.dp) }
-                        }
-
-                        TodayToastTone.INFO -> null
-                    },
-                )
+        ) { toast ->
+            val accent = when (toast.tone) {
+                TodayToastTone.XP_GAIN -> colors.xpBlue
+                TodayToastTone.SUPER_STREAK -> colors.streakOrange
+                TodayToastTone.RANK_UP -> colors.sun
+                TodayToastTone.REVOKED -> colors.rose
+                TodayToastTone.INFO -> colors.paper
             }
+            PromiseFeedbackPill(
+                text = toast.message,
+                accentColor = accent,
+                leadingIcon = when (toast.tone) {
+                    TodayToastTone.XP_GAIN, TodayToastTone.REVOKED -> {
+                        { PromiseFlatBoltIcon(color = accent, size = 18.dp) }
+                    }
+
+                    TodayToastTone.SUPER_STREAK -> {
+                        { PromiseStickerIcon(StickerIcon.Flame, colors.streakOrange, size = 20.dp) }
+                    }
+
+                    TodayToastTone.RANK_UP -> {
+                        { PromiseStickerIcon(StickerIcon.Crown, colors.sun, size = 20.dp) }
+                    }
+
+                    TodayToastTone.INFO -> null
+                },
+            )
         }
 
         // Tactile Night Modal Sheet Host

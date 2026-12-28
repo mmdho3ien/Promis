@@ -30,7 +30,7 @@ fun rankCrestPaletteForLevel(level: Int): RankCrestPalette = when (level.coerceI
     3 -> RankCrestPalette(Color(0xFFF3B440), Color(0xFF3A2A11), Color(0xFF4E3916)) // Igniter
     4 -> RankCrestPalette(Color(0xFF75E3BE), Color(0xFF0F3B2E), Color(0xFF134E3C)) // Striker (Style Board 04)
     5 -> RankCrestPalette(Color(0xFF5FA0FE), Color(0xFF142642), Color(0xFF1C365C)) // Vanguard
-    6 -> RankCrestPalette(Color(0xFFFF8AC8), Color(0xFF3A1A2D), Color(0xFF4E223C)) // Catalyst
+    6 -> RankCrestPalette(Color(0xFFFFBAE6), Color(0xFF3A1A2D), Color(0xFF4E223C)) // Catalyst
     7 -> RankCrestPalette(Color(0xFFB5D1FF), Color(0xFF1B273A), Color(0xFF25364F)) // Architect
     8 -> RankCrestPalette(Color(0xFFFF6A6B), Color(0xFF3B171A), Color(0xFF501E23)) // Sovereign
     9 -> RankCrestPalette(Color(0xFF0FB380), Color(0xFF0B3326), Color(0xFF104735)) // Titan

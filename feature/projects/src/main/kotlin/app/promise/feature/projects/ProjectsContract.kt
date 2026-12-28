@@ -12,7 +12,7 @@ val PROJECT_COLOR_PALETTE: List<Long> = listOf(
     0xFF9178E6, // Violet
     0xFFF3B440, // Sun
     0xFFFF6A6B, // Rose
-    0xFFFF8AC8, // Bubblegum
+    0xFFFFBAE6, // Bubblegum
 )
 
 enum class ProjectsToastTone {

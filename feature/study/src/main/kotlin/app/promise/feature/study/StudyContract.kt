@@ -22,7 +22,7 @@ val STUDY_BOOK_PALETTE: List<Long> = listOf(
     0xFFFC7D5A, // streakOrange
     0xFFF3B440, // sun
     0xFFFF6A6B, // rose
-    0xFFFF8AC8, // bubblegum
+    0xFFFFBAE6, // bubblegum
 )
 
 enum class StudyToastTone {

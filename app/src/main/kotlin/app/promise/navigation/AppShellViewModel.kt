@@ -135,7 +135,7 @@ class AppShellViewModel @Inject constructor(
     fun signInWithGoogle(activityContext: Context) {
         val webClientIdRes = resolveDefaultWebClientId(activityContext)
         if (webClientIdRes == 0) {
-            authMessageFlow.value = "Add google-services.json to enable Google Sign-In"
+            authMessageFlow.value = "Cloud backup unavailable in this build"
             return
         }
         val webClientId = activityContext.getString(webClientIdRes)
@@ -168,7 +168,7 @@ class AppShellViewModel @Inject constructor(
         viewModelScope.launch {
             authRepository.signOut()
             syncScheduler.cancelAllSync()
-            authMessageFlow.value = "Signed out · Local Room DB active"
+            authMessageFlow.value = "Signed out · Saved on this device"
         }
     }
 

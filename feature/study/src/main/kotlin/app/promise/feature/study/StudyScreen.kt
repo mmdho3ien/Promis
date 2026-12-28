@@ -137,42 +137,38 @@ fun StudyScreen(
         }
 
         // Transient XP / Rank-Up / Warning Pill
-        AnimatedVisibility(
-            visible = state.toast != null,
-            enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(tween(150)),
-            exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(tween(150)),
+        app.promise.core.designsystem.component.PromiseToastHost(
+            toast = state.toast,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 80.dp),
-        ) {
-            state.toast?.let { toast ->
-                val accent = when (toast.tone) {
-                    StudyToastTone.XP_GAIN -> colors.xpBlue
-                    StudyToastTone.RANK_UP -> colors.sun
-                    StudyToastTone.REVOKED -> colors.rose
-                    StudyToastTone.WARNING -> colors.streakOrange
-                    StudyToastTone.INFO -> colors.paper
-                }
-                PromiseFeedbackPill(
-                    text = toast.message,
-                    accentColor = accent,
-                    leadingIcon = when (toast.tone) {
-                        StudyToastTone.XP_GAIN, StudyToastTone.REVOKED -> {
-                            { PromiseFlatBoltIcon(color = accent, size = 18.dp) }
-                        }
-
-                        StudyToastTone.RANK_UP -> {
-                            { PromiseStickerIcon(StickerIcon.Crown, colors.sun, size = 20.dp) }
-                        }
-
-                        StudyToastTone.WARNING -> {
-                            { PromiseStickerIcon(StickerIcon.Flame, colors.streakOrange, size = 18.dp) }
-                        }
-
-                        StudyToastTone.INFO -> null
-                    },
-                )
+        ) { toast ->
+            val accent = when (toast.tone) {
+                StudyToastTone.XP_GAIN -> colors.xpBlue
+                StudyToastTone.RANK_UP -> colors.sun
+                StudyToastTone.REVOKED -> colors.rose
+                StudyToastTone.WARNING -> colors.streakOrange
+                StudyToastTone.INFO -> colors.paper
             }
+            PromiseFeedbackPill(
+                text = toast.message,
+                accentColor = accent,
+                leadingIcon = when (toast.tone) {
+                    StudyToastTone.XP_GAIN, StudyToastTone.REVOKED -> {
+                        { PromiseFlatBoltIcon(color = accent, size = 18.dp) }
+                    }
+
+                    StudyToastTone.RANK_UP -> {
+                        { PromiseStickerIcon(StickerIcon.Crown, colors.sun, size = 20.dp) }
+                    }
+
+                    StudyToastTone.WARNING -> {
+                        { PromiseStickerIcon(StickerIcon.Flame, colors.streakOrange, size = 18.dp) }
+                    }
+
+                    StudyToastTone.INFO -> null
+                },
+            )
         }
 
         StudyModalHost(state = state, onIntent = onIntent)

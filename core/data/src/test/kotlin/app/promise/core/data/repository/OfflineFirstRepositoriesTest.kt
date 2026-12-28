@@ -25,7 +25,9 @@ import app.promise.core.domain.model.TaskKind
 import app.promise.core.domain.quest.ActiveWeeklyQuest
 import app.promise.core.domain.quest.ChestOpenResult
 import app.promise.core.domain.quest.ChestReward
+import app.promise.core.domain.quest.QuestRerollResult
 import app.promise.core.domain.quest.QuestTemplate
+import app.promise.core.domain.quest.QuestTier
 import app.promise.core.domain.quest.WeeklyQuestCycle
 import app.promise.core.domain.rank.RankTier
 import app.promise.core.domain.xp.XpLedger
@@ -48,6 +50,7 @@ class OfflineFirstRepositoriesTest {
     private lateinit var stateDao: FakeGamificationStateDao
     private lateinit var outboxDao: FakeSyncOutboxDao
     private lateinit var syncScheduler: FakeSyncScheduler
+    private lateinit var celebrationBus: CelebrationEventBus
     private lateinit var sideEffects: GamificationSideEffectProcessor
 
     private lateinit var todayRepo: DefaultTodayRepository
@@ -70,6 +73,7 @@ class OfflineFirstRepositoriesTest {
         stateDao = FakeGamificationStateDao()
         outboxDao = FakeSyncOutboxDao()
         syncScheduler = FakeSyncScheduler()
+        celebrationBus = CelebrationEventBus()
         val tx = ImmediateTransactionRunner()
 
         sideEffects = GamificationSideEffectProcessor(
@@ -81,6 +85,7 @@ class OfflineFirstRepositoriesTest {
             xpLedgerDao = xpDao,
             gamificationStateDao = stateDao,
             syncOutboxDao = outboxDao,
+            celebrationBus = celebrationBus,
         )
 
         todayRepo = DefaultTodayRepository(
@@ -142,6 +147,7 @@ class OfflineFirstRepositoriesTest {
             syncOutboxDao = outboxDao,
             sideEffects = sideEffects,
             syncScheduler = syncScheduler,
+            celebrationBus = celebrationBus,
         )
 
         prefsRepo = DefaultPreferencesRepository(
@@ -459,5 +465,89 @@ class OfflineFirstRepositoriesTest {
         // Deleting Today task clears pushedToTodayDate on linked Project task
         todayRepo.deleteTask(noisePush.task.id)
         assertThat(projectDao.getTaskById(s4.id)!!.pushedToTodayDate).isNull()
+    }
+
+    @Test
+    fun `rerollWeeklyQuest replaces uncompleted quest once and immediately evaluates current week metrics`() = runTest {
+        val sat = clock.questWeekAnchorAt()
+        stateDao.upsertWeeklyQuestCycle(
+            WeeklyQuestCycle(
+                weekAnchorSaturday = sat,
+                bronze = ActiveWeeklyQuest(QuestTemplate.BRONZE_EXAM_STAGE_4),
+                silver = ActiveWeeklyQuest(QuestTemplate.SILVER_SUPER_STREAK_3),
+                gold = ActiveWeeklyQuest(QuestTemplate.GOLD_FULL_WEEK_STREAK_7),
+            ).toEntity(1L),
+        )
+
+        val book = studyRepo.createBookWithChapters("Algorithms", 0xFF5FA0FE, 2)
+        studyRepo.logStudySession(StudyTargetType.BOOK, book.id, 120, StudyOutputTag.READING)
+
+        val pickFirst = object : Random() {
+            override fun nextBits(bitCount: Int): Int = 0
+            override fun nextInt(until: Int): Int = 0
+        }
+
+        val reroll = progressRepo.rerollWeeklyQuest(QuestTier.BRONZE, pickFirst) as QuestRerollResult.Rerolled
+        assertThat(reroll.previousTemplate).isEqualTo(QuestTemplate.BRONZE_EXAM_STAGE_4)
+        assertThat(reroll.newTemplate).isEqualTo(QuestTemplate.BRONZE_STUDY_120)
+        assertThat(reroll.updatedCycle.rerollUsed).isTrue()
+        assertThat(reroll.updatedCycle.bronze.currentValue).isEqualTo(120)
+        assertThat(reroll.updatedCycle.bronze.isCompleted).isTrue()
+
+        assertThat(progressRepo.rerollWeeklyQuest(QuestTier.SILVER, pickFirst))
+            .isEqualTo(QuestRerollResult.RerollAlreadyUsed)
+    }
+
+    @Test
+    fun `CelebrationEventBus queues WeeklyChestOpened RankUp ProjectCleared and AchievementUnlocked in deterministic order`() = runTest {
+        val sat = clock.questWeekAnchorAt()
+        stateDao.upsertWeeklyQuestCycle(
+            WeeklyQuestCycle(
+                weekAnchorSaturday = sat,
+                bronze = ActiveWeeklyQuest(QuestTemplate.BRONZE_STREAK_3),
+                silver = ActiveWeeklyQuest(QuestTemplate.SILVER_SUPER_STREAK_3),
+                gold = ActiveWeeklyQuest(QuestTemplate.GOLD_FULL_WEEK_STREAK_7),
+            ).toEntity(1L),
+        )
+
+        val project = projectRepo.createProject("Launch", 0xFFFC7D5A)
+        val task = projectRepo.addProjectTask(project.id, "Ship v1", TaskKind.SIGNAL)
+        projectRepo.toggleProjectTaskCompletion(task.id)
+
+        val projectQueue = celebrationBus.queue.value
+        assertThat(projectQueue.any { it is PromiseCelebrationEvent.ProjectCleared }).isTrue()
+        assertThat(
+            projectQueue.any {
+                it is PromiseCelebrationEvent.AchievementUnlocked &&
+                    it.levelUp.category == AchievementCategory.FINISHER &&
+                    it.levelUp.newLevel == 1
+            },
+        ).isTrue()
+
+        celebrationBus.clearAll()
+
+        // Mark all 3 weekly quests completed so Reward Chest can open (+500 XP pushes 280 -> 780 Novice to Ember)
+        stateDao.upsertWeeklyQuestCycle(
+            WeeklyQuestCycle(
+                weekAnchorSaturday = sat,
+                bronze = ActiveWeeklyQuest(QuestTemplate.BRONZE_SIGNAL_4, 4, 0, true, true),
+                silver = ActiveWeeklyQuest(QuestTemplate.SILVER_SIGNAL_8, 8, 0, true, true),
+                gold = ActiveWeeklyQuest(QuestTemplate.GOLD_SIGNAL_12, 12, 0, true, true),
+            ).toEntity(2L),
+        )
+        val xpRoll = object : Random() {
+            override fun nextBits(bitCount: Int): Int = 0
+            override fun nextDouble(): Double = 0.10
+        }
+        val outcome = progressRepo.openWeeklyRewardChest(xpRoll)
+        assertThat(outcome.result).isInstanceOf(ChestOpenResult.Opened::class.java)
+
+        val chestQueue = celebrationBus.queue.value
+        assertThat(chestQueue).hasSize(2)
+        val first = chestQueue[0] as PromiseCelebrationEvent.WeeklyChestOpened
+        assertThat(first.reward).isEqualTo(ChestReward.XpBonus(500))
+        val second = chestQueue[1] as PromiseCelebrationEvent.RankUp
+        assertThat(second.previousRank).isEqualTo(RankTier.NOVICE)
+        assertThat(second.newRank).isEqualTo(RankTier.EMBER)
     }
 }

@@ -76,6 +76,7 @@ class GamificationSideEffectProcessor @Inject constructor(
     private val xpLedgerDao: XpLedgerDao,
     private val gamificationStateDao: GamificationStateDao,
     private val syncOutboxDao: SyncOutboxDao,
+    private val celebrationBus: CelebrationEventBus,
 ) {
     /**
      * Evaluates whether [logicalDate] currently qualifies for Super Streak based on Room state.
@@ -215,7 +216,7 @@ class GamificationSideEffectProcessor @Inject constructor(
         val newTotalXp = XpLedger.totalXp(currentLedger)
         val rankUp = RankLadder.detectRankUp(previousTotalXp, newTotalXp)
 
-        return GamificationFeedback(
+        val feedback = GamificationFeedback(
             xpDelta = newTotalXp - previousTotalXp,
             newTotalXp = newTotalXp,
             rankUp = rankUp,
@@ -223,6 +224,8 @@ class GamificationSideEffectProcessor @Inject constructor(
             newlyCompletedQuests = questEval.newlyCompletedQuests,
             projectClearBonusAwarded = projectClearBonusAwarded,
         )
+        celebrationBus.enqueueFromFeedback(feedback)
+        return feedback
     }
 
     suspend fun appendLedgerEvents(events: List<XpEvent>) {

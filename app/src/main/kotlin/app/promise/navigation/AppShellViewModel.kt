@@ -6,7 +6,9 @@ import app.promise.core.data.auth.AuthRepository
 import app.promise.core.data.auth.AuthState
 import app.promise.core.data.local.dao.SyncOutboxDao
 import app.promise.core.data.local.mapper.UserPreferences
+import app.promise.core.data.repository.CelebrationEventBus
 import app.promise.core.data.repository.PreferencesRepository
+import app.promise.core.data.repository.PromiseCelebrationEvent
 import app.promise.core.data.sync.SyncCoordinator
 import app.promise.core.data.sync.SyncScheduler
 import app.promise.core.data.sync.SyncStatus
@@ -23,6 +25,7 @@ data class AppShellUiState(
     val authState: AuthState = AuthState.SignedOut,
     val syncStatus: SyncStatus = SyncStatus.LocalOnly,
     val pendingSyncCount: Int = 0,
+    val activeCelebration: PromiseCelebrationEvent? = null,
 )
 
 @HiltViewModel
@@ -31,6 +34,7 @@ class AppShellViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val syncCoordinator: SyncCoordinator,
     private val syncScheduler: SyncScheduler,
+    private val celebrationEventBus: CelebrationEventBus,
     syncOutboxDao: SyncOutboxDao,
 ) : ViewModel() {
 
@@ -39,12 +43,14 @@ class AppShellViewModel @Inject constructor(
         authRepository.authState,
         syncCoordinator.syncStatus,
         syncOutboxDao.observePendingCount(),
-    ) { prefs, auth, sync, pendingCount ->
+        celebrationEventBus.queue,
+    ) { prefs, auth, sync, pendingCount, celebrationQueue ->
         AppShellUiState(
             preferences = prefs,
             authState = auth,
             syncStatus = sync,
             pendingSyncCount = pendingCount,
+            activeCelebration = celebrationQueue.firstOrNull(),
         )
     }.stateIn(
         scope = viewModelScope,
@@ -62,6 +68,10 @@ class AppShellViewModel @Inject constructor(
         viewModelScope.launch {
             preferencesRepository.setSoundEffects(enabled)
         }
+    }
+
+    fun dismissCelebration() {
+        celebrationEventBus.dismissCurrent()
     }
 
     fun triggerManualSync() {

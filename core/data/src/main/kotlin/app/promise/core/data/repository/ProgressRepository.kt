@@ -76,6 +76,7 @@ class DefaultProgressRepository @Inject constructor(
     private val syncOutboxDao: SyncOutboxDao,
     private val sideEffects: GamificationSideEffectProcessor,
     private val syncScheduler: SyncScheduler,
+    private val celebrationBus: CelebrationEventBus,
 ) : ProgressRepository {
 
     override fun observeProgressOverview(currentLogicalDate: LocalDate): Flow<ProgressOverview> {
@@ -110,11 +111,19 @@ class DefaultProgressRepository @Inject constructor(
 
     override suspend fun ensureWeeklyQuestsReady(logicalDate: LocalDate): WeeklyQuestCycle {
         val now = dayClock.nowInstant().toEpochMilli()
-        val entity = transactionRunner.runInTransaction {
-            sideEffects.ensureCurrentWeeklyQuestCycle(logicalDate, now)
+        val cycle = transactionRunner.runInTransaction {
+            val entity = sideEffects.ensureCurrentWeeklyQuestCycle(logicalDate, now)
+            sideEffects.commitEventsAndProcessSideEffects(
+                previousLedger = xpLedgerDao.getAll().map { it.toDomain() },
+                primaryEvents = emptyList(),
+                logicalDate = logicalDate,
+                nowEpochMs = now,
+            )
+            gamificationStateDao.getWeeklyQuestCycle(entity.weekAnchorSaturday)?.toDomain()
+                ?: entity.toDomain()
         }
         syncScheduler.requestImmediateSync()
-        return entity.toDomain()
+        return cycle
     }
 
     override suspend fun rerollWeeklyQuest(tier: QuestTier, random: Random): QuestRerollResult {
@@ -135,8 +144,22 @@ class DefaultProgressRepository @Inject constructor(
                         now,
                     ),
                 )
+                sideEffects.commitEventsAndProcessSideEffects(
+                    previousLedger = xpLedgerDao.getAll().map { it.toDomain() },
+                    primaryEvents = emptyList(),
+                    logicalDate = today,
+                    nowEpochMs = now,
+                )
+                val freshCycle = gamificationStateDao.getWeeklyQuestCycle(updated.weekAnchorSaturday)?.toDomain()
+                    ?: reroll.updatedCycle
+                QuestRerollResult.Rerolled(
+                    updatedCycle = freshCycle,
+                    previousTemplate = reroll.previousTemplate,
+                    newTemplate = reroll.newTemplate,
+                )
+            } else {
+                reroll
             }
-            reroll
         }
 
         if (result is QuestRerollResult.Rerolled) syncScheduler.requestImmediateSync()
@@ -227,6 +250,9 @@ class DefaultProgressRepository @Inject constructor(
                     emptyList()
                 }
             }
+
+            // Enqueue chest reward reveal BEFORE side-effect Rank-Up so reveal order is always natural
+            celebrationBus.enqueueChestOpened(openResult.reward)
 
             val feedback = sideEffects.commitEventsAndProcessSideEffects(
                 previousLedger = previousLedger,

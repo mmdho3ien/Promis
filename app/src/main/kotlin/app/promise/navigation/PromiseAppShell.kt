@@ -40,25 +40,34 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.promise.core.data.auth.AuthState
+import app.promise.core.data.repository.PromiseCelebrationEvent
 import app.promise.core.data.sync.SyncStatus
 import app.promise.core.designsystem.component.PromiseBottomNav
+import app.promise.core.designsystem.component.PromiseCelebrationOverlay
 import app.promise.core.designsystem.component.PromiseOutlinedCard
 import app.promise.core.designsystem.component.PromisePromoCard
+import app.promise.core.designsystem.component.PromiseRankCrest
 import app.promise.core.designsystem.component.PromiseSecondaryButton
 import app.promise.core.designsystem.component.PromiseSwitch
 import app.promise.core.designsystem.component.PromiseText
+import app.promise.core.designsystem.component.rankCrestPaletteForLevel
 import app.promise.core.designsystem.icon.MinimalIcon
 import app.promise.core.designsystem.icon.NavTabIcon
 import app.promise.core.designsystem.icon.PromiseMinimalIcon
 import app.promise.core.designsystem.icon.PromiseStickerIcon
 import app.promise.core.designsystem.icon.StickerIcon
+import app.promise.core.designsystem.sound.PromiseSoundCue
 import app.promise.core.designsystem.theme.PromiseTheme
+import app.promise.core.domain.achievement.AchievementCategory
+import app.promise.core.domain.quest.ChestReward
 import app.promise.feature.progress.ProgressRoute
 import app.promise.feature.projects.ProjectsRoute
 import app.promise.feature.routines.RoutinesRoute
 import app.promise.feature.study.StudyRoute
 import app.promise.feature.today.TodayRoute
 import kotlinx.coroutines.delay
+import java.text.NumberFormat
+import java.util.Locale
 
 private enum class OverlayScreen {
     None,
@@ -74,7 +83,10 @@ fun PromiseAppShell(
 ) {
     val shellState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    PromiseTheme(hapticsEnabled = shellState.preferences.hapticFeedbackEnabled) {
+    PromiseTheme(
+        hapticsEnabled = shellState.preferences.hapticFeedbackEnabled,
+        soundEffectsEnabled = shellState.preferences.soundEffectsEnabled,
+    ) {
         val colors = PromiseTheme.colors
         var selectedTab by rememberSaveable { mutableStateOf(NavTabIcon.TodayFlame) }
         var overlay by rememberSaveable { mutableStateOf(OverlayScreen.None) }
@@ -90,9 +102,10 @@ fun PromiseAppShell(
         }
 
         // PRD v1.3 §5 Back Button Mandate:
-        // 1) Close active modal/sub-screen -> 2) Return to Today from other tabs -> 3) Double-tap within 2s to exit Today.
+        // 1) Dismiss active celebration -> 2) Close active modal/sub-screen -> 3) Return to Today from other tabs -> 4) Double-tap within 2s to exit Today.
         BackHandler(enabled = true) {
             when {
+                shellState.activeCelebration != null -> viewModel.dismissCelebration()
                 overlay != OverlayScreen.None -> overlay = OverlayScreen.None
                 selectedTab != NavTabIcon.TodayFlame -> selectedTab = NavTabIcon.TodayFlame
                 else -> {
@@ -177,6 +190,146 @@ fun PromiseAppShell(
                         text = "Tap back again to exit",
                         style = PromiseTheme.typography.meta,
                         color = colors.paper,
+                    )
+                }
+            }
+
+            GlobalCelebrationHost(
+                celebration = shellState.activeCelebration,
+                onDismiss = viewModel::dismissCelebration,
+            )
+        }
+    }
+}
+
+@Composable
+private fun GlobalCelebrationHost(
+    celebration: PromiseCelebrationEvent?,
+    onDismiss: () -> Unit,
+) {
+    val colors = PromiseTheme.colors
+    var lastEvent by remember { mutableStateOf<PromiseCelebrationEvent?>(null) }
+    LaunchedEffect(celebration) {
+        if (celebration != null) {
+            lastEvent = celebration
+        }
+    }
+    val displayed = celebration ?: lastEvent ?: return
+    val visible = celebration != null
+    val numFmt = remember { NumberFormat.getIntegerInstance(Locale.US) }
+
+    when (displayed) {
+        is PromiseCelebrationEvent.RankUp -> {
+            val palette = rankCrestPaletteForLevel(displayed.newRank.level)
+            PromiseCelebrationOverlay(
+                visible = visible,
+                celebrationKey = displayed.id,
+                eyebrow = "RANK UP",
+                title = "Rank ${displayed.newRank.level} · ${displayed.newRank.displayName}",
+                subtitle = "Promoted from ${displayed.previousRank.displayName} · ${numFmt.format(displayed.totalXp)} Total XP",
+                accentColor = palette.accent,
+                soundCue = PromiseSoundCue.RANK_UP,
+                onDismiss = onDismiss,
+                emblem = {
+                    PromiseRankCrest(rankLevel = displayed.newRank.level, size = 96.dp)
+                },
+            )
+        }
+
+        is PromiseCelebrationEvent.AchievementUnlocked -> {
+            val (icon, accent) = when (displayed.levelUp.category) {
+                AchievementCategory.DEEP_SCHOLAR -> StickerIcon.Book to colors.mint
+                AchievementCategory.CHAPTER_MASTER -> StickerIcon.Cap to colors.xpBlue
+                AchievementCategory.ACE_STUDENT -> StickerIcon.Trophy to colors.sun
+                AchievementCategory.TASK_CRUSHER -> StickerIcon.Bolt to colors.violetIcon
+                AchievementCategory.FINISHER -> StickerIcon.Rocket to colors.streakOrange
+                AchievementCategory.INFERNO -> StickerIcon.Flame to colors.streakOrange
+                AchievementCategory.UNSTOPPABLE -> StickerIcon.Crown to colors.sun
+                AchievementCategory.IRON_HABIT -> StickerIcon.Sun to colors.mintSoft
+            }
+            PromiseCelebrationOverlay(
+                visible = visible,
+                celebrationKey = displayed.id,
+                eyebrow = "ACHIEVEMENT UNLOCKED",
+                title = "${displayed.levelUp.category.displayName} · Lv ${displayed.levelUp.newLevel}",
+                subtitle = "Milestone reached in ${displayed.levelUp.category.unitLabel}",
+                accentColor = accent,
+                soundCue = PromiseSoundCue.ACHIEVEMENT_UNLOCKED,
+                rewardPillText = "+${numFmt.format(displayed.levelUp.xpReward)} XP",
+                onDismiss = onDismiss,
+                emblem = {
+                    PromiseStickerIcon(icon = icon, accentColor = accent, size = 60.dp)
+                },
+            )
+        }
+
+        is PromiseCelebrationEvent.ProjectCleared -> {
+            PromiseCelebrationOverlay(
+                visible = visible,
+                celebrationKey = displayed.id,
+                eyebrow = "PROJECT CLEARED",
+                title = "All Tasks Complete!",
+                subtitle = "One-time Project Clear Bonus added to your XP Ledger",
+                accentColor = colors.sun,
+                soundCue = PromiseSoundCue.PROJECT_CLEARED,
+                rewardPillText = "+${numFmt.format(displayed.bonusXp)} XP",
+                onDismiss = onDismiss,
+                emblem = {
+                    PromiseStickerIcon(icon = StickerIcon.Trophy, accentColor = colors.sun, size = 62.dp)
+                },
+            )
+        }
+
+        is PromiseCelebrationEvent.WeeklyChestOpened -> {
+            when (val reward = displayed.reward) {
+                is ChestReward.XpBonus -> {
+                    PromiseCelebrationOverlay(
+                        visible = visible,
+                        celebrationKey = displayed.id,
+                        eyebrow = "WEEKLY CHEST",
+                        title = "Bonus XP Unlocked",
+                        subtitle = "All 3 weekly quests cleared for this cycle",
+                        accentColor = colors.xpBlue,
+                        soundCue = PromiseSoundCue.WEEKLY_CHEST,
+                        rewardPillText = "+${numFmt.format(reward.xpAmount)} XP",
+                        onDismiss = onDismiss,
+                        emblem = {
+                            PromiseStickerIcon(icon = StickerIcon.Bolt, accentColor = colors.xpBlue, size = 62.dp)
+                        },
+                    )
+                }
+
+                is ChestReward.MainFreeze -> {
+                    PromiseCelebrationOverlay(
+                        visible = visible,
+                        celebrationKey = displayed.id,
+                        eyebrow = "WEEKLY CHEST",
+                        title = "Main Freeze Earned",
+                        subtitle = "Protects your daily streak if life gets hectic",
+                        accentColor = colors.sky,
+                        soundCue = PromiseSoundCue.WEEKLY_CHEST,
+                        rewardPillText = "+1 Main Freeze (${reward.newWalletBalance}/3)",
+                        onDismiss = onDismiss,
+                        emblem = {
+                            PromiseStickerIcon(icon = StickerIcon.Freeze, accentColor = colors.sky, size = 62.dp)
+                        },
+                    )
+                }
+
+                is ChestReward.XpBooster2x -> {
+                    PromiseCelebrationOverlay(
+                        visible = visible,
+                        celebrationKey = displayed.id,
+                        eyebrow = "WEEKLY CHEST",
+                        title = "2x XP Booster",
+                        subtitle = "Your Main Freezes were full (3/3), so your reward upgraded to double XP",
+                        accentColor = colors.sun,
+                        soundCue = PromiseSoundCue.WEEKLY_CHEST,
+                        rewardPillText = "2x XP Booster · 24 Hours",
+                        onDismiss = onDismiss,
+                        emblem = {
+                            PromiseStickerIcon(icon = StickerIcon.Bolt, accentColor = colors.sun, size = 62.dp)
+                        },
                     )
                 }
             }
@@ -311,11 +464,17 @@ private fun SettingsScreen(
                 onCheckedChange = onToggleHaptics,
             )
             Spacer(Modifier.height(10.dp))
+            val soundPlayer = PromiseTheme.soundPlayer
             SettingToggleCard(
                 icon = MinimalIcon.Volume,
                 title = "Sound effects",
                 checked = state.preferences.soundEffectsEnabled,
-                onCheckedChange = onToggleSounds,
+                onCheckedChange = { enabled ->
+                    onToggleSounds(enabled)
+                    if (enabled) {
+                        soundPlayer.play(PromiseSoundCue.TASK_COMPLETE)
+                    }
+                },
             )
         }
     }

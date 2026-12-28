@@ -362,4 +362,30 @@ class OfflineFirstRepositoriesTest {
         assertThat(prefs.hapticFeedbackEnabled).isFalse()
         assertThat(prefs.soundEffectsEnabled).isFalse()
     }
+
+    @Test
+    fun `deleteHomework revokes 40 XP when completed and tombstones linked Today tasks`() = runTest {
+        val sat = clock.questWeekAnchorAt()
+        stateDao.upsertWeeklyQuestCycle(
+            WeeklyQuestCycle(
+                weekAnchorSaturday = sat,
+                bronze = ActiveWeeklyQuest(QuestTemplate.BRONZE_STREAK_3),
+                silver = ActiveWeeklyQuest(QuestTemplate.SILVER_SUPER_STREAK_3),
+                gold = ActiveWeeklyQuest(QuestTemplate.GOLD_FULL_WEEK_STREAK_7),
+            ).toEntity(1L),
+        )
+
+        val hw = studyRepo.createHomework(null, "Math", "Problem Set 5", today.plusDays(2))
+        val pushed = (studyRepo.pushHomeworkToToday(hw.id) as AddTodayTaskResult.Added).task
+        val earnFb = studyRepo.toggleHomeworkCompletion(hw.id)
+        assertThat(earnFb.xpDelta).isEqualTo(40)
+        assertThat(todayDao.getById(pushed.id)!!.isCompleted).isTrue()
+
+        val delFb = studyRepo.deleteHomework(hw.id)
+        assertThat(delFb.xpDelta).isEqualTo(-40)
+        assertThat(delFb.newTotalXp).isEqualTo(0)
+        assertThat(studyDao.getHomeworkById(hw.id)!!.isDeleted).isTrue()
+        assertThat(todayDao.getById(pushed.id)!!.isDeleted).isTrue()
+        assertThat(studyRepo.observeHomeworks().first()).isEmpty()
+    }
 }

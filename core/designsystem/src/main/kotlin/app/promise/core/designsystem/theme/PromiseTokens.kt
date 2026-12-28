@@ -8,7 +8,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import app.promise.core.designsystem.sound.AndroidSynthesizedSoundPlayer
+import app.promise.core.designsystem.sound.LocalPromiseSoundEnabled
+import app.promise.core.designsystem.sound.LocalPromiseSoundPlayer
+import app.promise.core.designsystem.sound.PromiseSoundPlayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
@@ -225,6 +230,12 @@ object PromiseTheme {
 
     val hapticsEnabled: Boolean
         @Composable get() = LocalPromiseHapticsEnabled.current
+
+    val soundEffectsEnabled: Boolean
+        @Composable get() = LocalPromiseSoundEnabled.current
+
+    val soundPlayer: PromiseSoundPlayer
+        @Composable get() = LocalPromiseSoundPlayer.current
 }
 
 @Composable
@@ -232,12 +243,16 @@ fun PromiseTheme(
     colors: PromiseColorScheme = PromiseColorScheme(),
     typography: PromiseTypographyScheme = PromiseTypographyScheme(),
     hapticsEnabled: Boolean = true,
+    soundEffectsEnabled: Boolean = true,
+    soundPlayer: PromiseSoundPlayer = remember { AndroidSynthesizedSoundPlayer() },
     content: @Composable () -> Unit,
 ) {
     CompositionLocalProvider(
         LocalPromiseColors provides colors,
         LocalPromiseTypography provides typography,
         LocalPromiseHapticsEnabled provides hapticsEnabled,
+        LocalPromiseSoundEnabled provides soundEffectsEnabled,
+        LocalPromiseSoundPlayer provides soundPlayer,
         LocalIndication provides NoRippleIndication,
         content = content,
     )

@@ -388,4 +388,76 @@ class OfflineFirstRepositoriesTest {
         assertThat(todayDao.getById(pushed.id)!!.isDeleted).isTrue()
         assertThat(studyRepo.observeHomeworks().first()).isEmpty()
     }
+
+    @Test
+    fun `deleteProjectTask revokes completed XP and tombstones linked Today task`() = runTest {
+        val sat = clock.questWeekAnchorAt()
+        stateDao.upsertWeeklyQuestCycle(
+            WeeklyQuestCycle(
+                weekAnchorSaturday = sat,
+                bronze = ActiveWeeklyQuest(QuestTemplate.BRONZE_STREAK_3),
+                silver = ActiveWeeklyQuest(QuestTemplate.SILVER_SUPER_STREAK_3),
+                gold = ActiveWeeklyQuest(QuestTemplate.GOLD_FULL_WEEK_STREAK_7),
+            ).toEntity(1L),
+        )
+
+        val project = projectRepo.createProject("Launch", 0xFFFC7D5A)
+        val pt = projectRepo.addProjectTask(project.id, "Ship sync", TaskKind.SIGNAL)
+        projectRepo.addProjectTask(project.id, "Keep project open", TaskKind.NOISE)
+        val pushed = (projectRepo.pushProjectTaskToToday(pt.id) as AddTodayTaskResult.Added).task
+        val earnFb = todayRepo.toggleTaskCompletion(pushed.id)
+        assertThat(earnFb.xpDelta).isEqualTo(80)
+        assertThat(projectDao.getTaskById(pt.id)!!.isCompleted).isTrue()
+
+        val delFb = projectRepo.deleteProjectTask(pt.id)
+        assertThat(delFb.xpDelta).isEqualTo(-80)
+        assertThat(delFb.newTotalXp).isEqualTo(0)
+        assertThat(projectDao.getTaskById(pt.id)!!.isDeleted).isTrue()
+        assertThat(todayDao.getById(pushed.id)!!.isDeleted).isTrue()
+        assertThat(todayRepo.observeTodaySnapshot(today).first().occupiedSignalSlots).isEqualTo(0)
+    }
+
+    @Test
+    fun `project update idempotent push Push-as-Noise fallback and linked kind toggle cap`() = runTest {
+        val project = projectRepo.createProject("Alpha", 0xFF5FA0FE)
+        val t1 = projectRepo.addProjectTask(project.id, "Core spec", TaskKind.SIGNAL)
+        projectRepo.toggleProjectTaskCompletion(t1.id)
+        assertThat(projectDao.getProjectById(project.id)!!.clearBonusAwarded).isTrue()
+
+        val updated = projectRepo.updateProject(project.id, "Alpha v2", 0xFF75E3BE, today.plusDays(7))
+        assertThat(updated?.name).isEqualTo("Alpha v2")
+        assertThat(updated?.colorHex).isEqualTo(0xFF75E3BE)
+        assertThat(updated?.deadlineDate).isEqualTo(today.plusDays(7))
+        assertThat(updated?.clearBonusAwarded).isTrue()
+
+        val s1 = projectRepo.addProjectTask(project.id, "Signal 1", TaskKind.SIGNAL)
+        val s2 = projectRepo.addProjectTask(project.id, "Signal 2", TaskKind.SIGNAL)
+        val s3 = projectRepo.addProjectTask(project.id, "Signal 3", TaskKind.SIGNAL)
+        val s4 = projectRepo.addProjectTask(project.id, "Signal 4", TaskKind.SIGNAL)
+
+        val pushFirst = projectRepo.pushProjectTaskToToday(s1.id) as AddTodayTaskResult.Added
+        val pushSecond = projectRepo.pushProjectTaskToToday(s1.id) as AddTodayTaskResult.Added
+        assertThat(pushSecond.task.id).isEqualTo(pushFirst.task.id)
+        assertThat(todayDao.getForDate(today.toString())).hasSize(1)
+
+        projectRepo.pushProjectTaskToToday(s2.id)
+        projectRepo.pushProjectTaskToToday(s3.id)
+
+        // 4th Signal blocked by 3/3 Today Signal cap
+        assertThat(projectRepo.pushProjectTaskToToday(s4.id))
+            .isEqualTo(AddTodayTaskResult.SignalSlotsFull(3, 3))
+
+        // Push-as-Noise fallback succeeds and converts Project task to NOISE
+        val noisePush = projectRepo.pushProjectTaskToToday(s4.id, kindOverride = TaskKind.NOISE) as AddTodayTaskResult.Added
+        assertThat(noisePush.task.kind).isEqualTo(TaskKind.NOISE)
+        assertThat(projectDao.getTaskById(s4.id)!!.kind).isEqualTo(TaskKind.NOISE.name)
+
+        // Toggling linked NOISE task back to SIGNAL is blocked while Today is at 3/3
+        assertThat(projectRepo.toggleProjectTaskKind(s4.id))
+            .isEqualTo(ToggleProjectTaskKindResult.BlockedByTodaySignalCap(3, 3))
+
+        // Deleting Today task clears pushedToTodayDate on linked Project task
+        todayRepo.deleteTask(noisePush.task.id)
+        assertThat(projectDao.getTaskById(s4.id)!!.pushedToTodayDate).isNull()
+    }
 }

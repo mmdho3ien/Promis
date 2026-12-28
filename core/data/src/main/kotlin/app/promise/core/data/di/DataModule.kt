@@ -7,12 +7,14 @@ import app.promise.core.data.repository.DefaultProgressRepository
 import app.promise.core.data.repository.DefaultProjectRepository
 import app.promise.core.data.repository.DefaultRoutineRepository
 import app.promise.core.data.repository.DefaultStudyRepository
+import app.promise.core.data.repository.DefaultTestModeRepository
 import app.promise.core.data.repository.DefaultTodayRepository
 import app.promise.core.data.repository.PreferencesRepository
 import app.promise.core.data.repository.ProgressRepository
 import app.promise.core.data.repository.ProjectRepository
 import app.promise.core.data.repository.RoutineRepository
 import app.promise.core.data.repository.StudyRepository
+import app.promise.core.data.repository.TestModeRepository
 import app.promise.core.data.repository.TodayRepository
 import app.promise.core.data.sync.CloudSyncRemoteDataSource
 import app.promise.core.data.sync.FirestoreSyncRemoteDataSource
@@ -75,6 +77,10 @@ abstract class DataBindingsModule {
     @Binds
     @Singleton
     abstract fun bindPreferencesRepository(impl: DefaultPreferencesRepository): PreferencesRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindTestModeRepository(impl: DefaultTestModeRepository): TestModeRepository
 }
 
 @Module

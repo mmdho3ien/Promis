@@ -87,6 +87,7 @@ interface TodayRepository {
     suspend fun deleteTask(taskId: String): DeleteTodayTaskResult?
     suspend fun convertTaskKind(taskId: String, targetKind: TaskKind): ConvertTaskKindResult
     suspend fun runLazyRolloverIfNeeded(): RolloverResult
+    suspend fun getUnfinishedTasksForDate(logicalDate: LocalDate): List<TodayTask> = emptyList()
     suspend fun moveYesterdayTasksToToday(
         taskIds: List<String>,
         downgradeOverflowSignalsToNoise: Boolean = false,
@@ -612,6 +613,11 @@ class DefaultTodayRepository @Inject constructor(
         if (result.processedDays.isNotEmpty()) syncScheduler.requestImmediateSync()
         return result
     }
+
+    override suspend fun getUnfinishedTasksForDate(logicalDate: LocalDate): List<TodayTask> =
+        todayTaskDao.getForDate(logicalDate.toString())
+            .filter { !it.isCompleted }
+            .map { it.toDomain() }
 
     override suspend fun moveYesterdayTasksToToday(
         taskIds: List<String>,

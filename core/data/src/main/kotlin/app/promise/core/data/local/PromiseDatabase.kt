@@ -81,3 +81,21 @@ class RoomTransactionRunner(
     override suspend fun <R> runInTransaction(block: suspend () -> R): R =
         database.withTransaction { block() }
 }
+
+/**
+ * Clears all local Room tables for QA Lab factory-reset testing without mutating schema.
+ */
+interface LocalDatabaseResetter {
+    suspend fun clearAllLocalTables()
+}
+
+class RoomDatabaseResetter(
+    private val database: PromiseDatabase,
+    private val ioDispatcher: kotlinx.coroutines.CoroutineDispatcher,
+) : LocalDatabaseResetter {
+    override suspend fun clearAllLocalTables() {
+        kotlinx.coroutines.withContext(ioDispatcher) {
+            database.clearAllTables()
+        }
+    }
+}

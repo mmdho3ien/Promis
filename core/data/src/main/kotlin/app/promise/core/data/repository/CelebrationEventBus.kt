@@ -84,6 +84,32 @@ class CelebrationEventBus @Inject constructor() {
         _queue.update { it + event }
     }
 
+    fun enqueueRankUpPreview(previousRank: RankTier, newRank: RankTier, totalXp: Int) {
+        val event = PromiseCelebrationEvent.RankUp(
+            id = seq.incrementAndGet(),
+            previousRank = previousRank,
+            newRank = newRank,
+            totalXp = totalXp,
+        )
+        _queue.update { it + event }
+    }
+
+    fun enqueueAchievementPreview(levelUp: AchievementLevelUp) {
+        val event = PromiseCelebrationEvent.AchievementUnlocked(
+            id = seq.incrementAndGet(),
+            levelUp = levelUp,
+        )
+        _queue.update { it + event }
+    }
+
+    fun enqueueProjectClearedPreview(bonusXp: Int = XpEconomy.PROJECT_CLEAR_BONUS_XP) {
+        val event = PromiseCelebrationEvent.ProjectCleared(
+            id = seq.incrementAndGet(),
+            bonusXp = bonusXp,
+        )
+        _queue.update { it + event }
+    }
+
     fun dismissCurrent() {
         _queue.update { if (it.isEmpty()) it else it.drop(1) }
     }

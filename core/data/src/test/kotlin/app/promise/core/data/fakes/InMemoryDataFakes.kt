@@ -137,6 +137,8 @@ class FakeTodayTaskDao : TodayTaskDao {
     override suspend fun upsertAll(tasks: List<TodayTaskEntity>) {
         items.value = items.value + tasks.associateBy { it.id }
     }
+
+    fun clear() { items.value = emptyMap() }
 }
 
 class FakeProjectDao : ProjectDao {
@@ -165,6 +167,11 @@ class FakeProjectDao : ProjectDao {
     override suspend fun getAllTasksIncludingDeleted(): List<ProjectTaskEntity> = tasks.value.values.toList()
     override suspend fun upsertTask(task: ProjectTaskEntity) { tasks.value = tasks.value + (task.id to task) }
     override suspend fun upsertTasks(tasks: List<ProjectTaskEntity>) { this.tasks.value = this.tasks.value + tasks.associateBy { it.id } }
+
+    fun clear() {
+        projects.value = emptyMap()
+        tasks.value = emptyMap()
+    }
 }
 
 class FakeStudyDao : StudyDao {
@@ -239,6 +246,15 @@ class FakeStudyDao : StudyDao {
     override suspend fun getAllSessionsIncludingDeleted(): List<StudySessionEntity> = sessions.value.values.toList()
     override suspend fun upsertSession(session: StudySessionEntity) { sessions.value = sessions.value + (session.id to session) }
     override suspend fun upsertSessions(sessions: List<StudySessionEntity>) { this.sessions.value = this.sessions.value + sessions.associateBy { it.id } }
+
+    fun clear() {
+        books.value = emptyMap()
+        chapters.value = emptyMap()
+        homeworks.value = emptyMap()
+        exams.value = emptyMap()
+        progress.value = emptyMap()
+        sessions.value = emptyMap()
+    }
 }
 
 class FakeRoutineDao : RoutineDao {
@@ -265,6 +281,11 @@ class FakeRoutineDao : RoutineDao {
     override suspend fun getAllLogs(): List<RoutineDayLogEntity> = logs.value.values.toList()
     override suspend fun upsertLog(log: RoutineDayLogEntity) { logs.value = logs.value + (log.documentId() to log) }
     override suspend fun upsertLogs(logs: List<RoutineDayLogEntity>) { this.logs.value = this.logs.value + logs.associateBy { it.documentId() } }
+
+    fun clear() {
+        routines.value = emptyMap()
+        logs.value = emptyMap()
+    }
 }
 
 class FakeXpLedgerDao : XpLedgerDao {
@@ -283,6 +304,8 @@ class FakeXpLedgerDao : XpLedgerDao {
         for (e in events) mutable.putIfAbsent(e.id, e)
         this.events.value = mutable
     }
+
+    fun clear() { events.value = emptyMap() }
 }
 
 class FakeGamificationStateDao : GamificationStateDao {
@@ -308,6 +331,12 @@ class FakeGamificationStateDao : GamificationStateDao {
     override fun observePreferences(id: String): Flow<UserPreferencesEntity?> = prefs
     override suspend fun getPreferences(id: String): UserPreferencesEntity? = prefs.value
     override suspend fun upsertPreferences(preferences: UserPreferencesEntity) { prefs.value = preferences }
+
+    fun clear() {
+        state.value = null
+        cycles.value = emptyMap()
+        prefs.value = null
+    }
 }
 
 class FakeSyncOutboxDao : SyncOutboxDao {
@@ -329,4 +358,6 @@ class FakeSyncOutboxDao : SyncOutboxDao {
         }
         items.value = updated
     }
+
+    fun clear() { items.value = emptyMap() }
 }

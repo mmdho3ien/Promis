@@ -79,6 +79,7 @@ private enum class OverlayScreen {
     None,
     Routines,
     Settings,
+    TestMode,
 }
 
 @Composable
@@ -112,6 +113,7 @@ fun PromiseAppShell(
         BackHandler(enabled = true) {
             when {
                 shellState.activeCelebration != null -> viewModel.dismissCelebration()
+                overlay == OverlayScreen.TestMode -> overlay = OverlayScreen.Settings
                 overlay != OverlayScreen.None -> overlay = OverlayScreen.None
                 selectedTab != NavTabIcon.TodayFlame -> selectedTab = NavTabIcon.TodayFlame
                 else -> {
@@ -144,10 +146,67 @@ fun PromiseAppShell(
                         onBack = { overlay = OverlayScreen.None },
                         onToggleHaptics = viewModel::setHapticFeedback,
                         onToggleSounds = viewModel::setSoundEffects,
+                        onToggleTestMode = viewModel::setTestModeEnabled,
+                        onOpenTestLab = { overlay = OverlayScreen.TestMode },
                         onSyncNow = viewModel::triggerManualSync,
                         onSignIn = viewModel::signInWithGoogle,
                         onSignOut = viewModel::signOut,
                         onDismissAuthMessage = viewModel::dismissAuthMessage,
+                    )
+                }
+
+                OverlayScreen.TestMode -> {
+                    TestModeScreen(
+                        snapshot = shellState.testMode,
+                        feedback = shellState.testModeFeedback,
+                        isBusy = shellState.isTestActionRunning,
+                        onBack = { overlay = OverlayScreen.Settings },
+                        onDismissFeedback = viewModel::dismissTestModeFeedback,
+                        onJumpToScreen = { destination ->
+                            when (destination) {
+                                TestJumpDestination.Today -> {
+                                    selectedTab = NavTabIcon.TodayFlame
+                                    overlay = OverlayScreen.None
+                                }
+                                TestJumpDestination.Routines -> {
+                                    overlay = OverlayScreen.Routines
+                                }
+                                TestJumpDestination.Study -> {
+                                    selectedTab = NavTabIcon.StudyBook
+                                    overlay = OverlayScreen.None
+                                }
+                                TestJumpDestination.FocusTimer -> {
+                                    focusTimerTrigger++
+                                    selectedTab = NavTabIcon.StudyBook
+                                    overlay = OverlayScreen.None
+                                }
+                                TestJumpDestination.Projects -> {
+                                    selectedTab = NavTabIcon.ProjectsTarget
+                                    overlay = OverlayScreen.None
+                                }
+                                TestJumpDestination.Progress -> {
+                                    selectedTab = NavTabIcon.ProgressTrophy
+                                    overlay = OverlayScreen.None
+                                }
+                            }
+                        },
+                        onAdvanceDays = viewModel::advanceDaysAndRollover,
+                        onJumpNextSaturday = viewModel::jumpToNextSaturdayAndRollover,
+                        onResetClock = viewModel::resetClockToLive,
+                        onQualifyNormalStreak = viewModel::qualifyNormalStreakToday,
+                        onQualifySuperStreak = viewModel::qualifySuperStreakToday,
+                        onSetStreakDays = viewModel::setMainStreakDays,
+                        onSetFreezes = viewModel::setFreezeWallets,
+                        onToggleBooster = viewModel::toggle2xBooster,
+                        onGrantXp = viewModel::grantTestXp,
+                        onJumpNextRank = viewModel::jumpToNextRank,
+                        onCompleteWeeklyQuests = viewModel::completeAllWeeklyQuests,
+                        onPreviewRankUp = viewModel::previewRankUp,
+                        onPreviewAchievement = viewModel::previewAchievement,
+                        onPreviewProjectCleared = viewModel::previewProjectCleared,
+                        onPreviewWeeklyChest = viewModel::previewWeeklyChest,
+                        onSeedDemoWorkspace = viewModel::seedFullDemoWorkspace,
+                        onWipeLocalData = viewModel::wipeAllLocalData,
                     )
                 }
 
@@ -355,6 +414,8 @@ private fun SettingsScreen(
     onBack: () -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onToggleSounds: (Boolean) -> Unit,
+    onToggleTestMode: (Boolean) -> Unit,
+    onOpenTestLab: () -> Unit,
     onSyncNow: () -> Unit,
     onSignIn: (Context) -> Unit,
     onSignOut: () -> Unit,
@@ -507,6 +568,63 @@ private fun SettingsScreen(
                         }
                     },
                 )
+
+                Spacer(Modifier.height(26.dp))
+                PromiseText(
+                    text = "QA & TESTING",
+                    style = type.overlineCaps,
+                    color = colors.textTertiary,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                Spacer(Modifier.height(10.dp))
+                SettingToggleCard(
+                    icon = MinimalIcon.Swap,
+                    title = "Test mode",
+                    checked = state.testMode.testModeEnabled,
+                    onCheckedChange = onToggleTestMode,
+                )
+
+                AnimatedVisibility(visible = state.testMode.testModeEnabled) {
+                    Column {
+                        Spacer(Modifier.height(10.dp))
+                        val offsetText = when {
+                            state.testMode.dayOffsetDays > 0 -> " · Clock +${state.testMode.dayOffsetDays}d"
+                            state.testMode.dayOffsetDays < 0 -> " · Clock ${state.testMode.dayOffsetDays}d"
+                            else -> ""
+                        }
+                        PromisePromoCard(
+                            modifier = Modifier.clickable(onClick = onOpenTestLab),
+                            contentPadding = PaddingValues(16.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                PromiseStickerIcon(
+                                    icon = StickerIcon.Flask,
+                                    accentColor = colors.mint,
+                                    size = 38.dp,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    PromiseText(text = "Open QA Lab", style = type.title)
+                                    PromiseText(
+                                        text = "Simulate streaks, ranks, rollover & screens$offsetText",
+                                        style = type.body,
+                                        color = colors.textSecondary,
+                                    )
+                                }
+                                PromiseMinimalIcon(
+                                    icon = MinimalIcon.ChevronRight,
+                                    tint = colors.textSecondary,
+                                    size = 20.dp,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(28.dp))
             }
         }
 

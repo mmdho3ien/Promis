@@ -159,14 +159,28 @@ class TodayViewModel @Inject constructor(
     private fun refreshRollover() {
         viewModelScope.launch {
             val latestLogicalDate = dayClock.logicalDateAt()
-            if (currentLogicalDate.value != latestLogicalDate) {
+            val dateChanged = currentLogicalDate.value != latestLogicalDate
+            if (dateChanged) {
                 currentLogicalDate.value = latestLogicalDate
             }
             val rollover = todayRepository.runLazyRolloverIfNeeded()
-            if (rollover.shouldShowYesterdayBanner) {
+            val yesterdayUnfinished = when {
+                rollover.shouldShowYesterdayBanner -> rollover.yesterdayUnfinishedTasks
+                dateChanged || !interactionState.value.rolloverBannerDismissed ->
+                    todayRepository.getUnfinishedTasksForDate(latestLogicalDate.minusDays(1))
+                else -> emptyList()
+            }
+            if (yesterdayUnfinished.isNotEmpty()) {
                 interactionState.update {
                     it.copy(
-                        yesterdayUnfinishedTasks = rollover.yesterdayUnfinishedTasks,
+                        yesterdayUnfinishedTasks = yesterdayUnfinished,
+                        rolloverBannerDismissed = false,
+                    )
+                }
+            } else if (dateChanged) {
+                interactionState.update {
+                    it.copy(
+                        yesterdayUnfinishedTasks = emptyList(),
                         rolloverBannerDismissed = false,
                     )
                 }

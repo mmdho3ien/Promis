@@ -1,6 +1,7 @@
 package app.promise.feature.today
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -10,7 +11,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +28,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,6 +36,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,17 +49,24 @@ import app.promise.core.data.repository.RoutineWithTodayLog
 import app.promise.core.designsystem.component.PromiseChip
 import app.promise.core.designsystem.component.PromiseCompletionRing
 import app.promise.core.designsystem.component.PromiseFeedbackPill
+import app.promise.core.designsystem.component.PromiseInfoRow
+import app.promise.core.designsystem.component.PromiseOptionPill
 import app.promise.core.designsystem.component.PromiseOutlinedCard
 import app.promise.core.designsystem.component.PromisePrimaryButton
 import app.promise.core.designsystem.component.PromiseProgressBar
 import app.promise.core.designsystem.component.PromisePromoCard
+import app.promise.core.designsystem.component.PromiseSectionHeader
 import app.promise.core.designsystem.component.PromiseText
+import app.promise.core.designsystem.component.PromiseToastHost
 import app.promise.core.designsystem.icon.MinimalIcon
 import app.promise.core.designsystem.icon.PromiseFlatBoltIcon
 import app.promise.core.designsystem.icon.PromiseMinimalIcon
 import app.promise.core.designsystem.icon.PromiseStickerIcon
 import app.promise.core.designsystem.icon.StickerIcon
 import app.promise.core.designsystem.sound.PromiseSoundCue
+import app.promise.core.designsystem.theme.PromiseLayout
+import app.promise.core.designsystem.theme.PromiseLedge
+import app.promise.core.designsystem.theme.PromiseShapes
 import app.promise.core.designsystem.theme.PromiseTheme
 import app.promise.core.domain.model.RoutineBucket
 import app.promise.core.domain.model.RoutineMode
@@ -135,7 +146,7 @@ fun TodayScreen(
                     modifier = Modifier
                         .weight(1f)
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp),
                 ) {
                     // Living Flame Hero Card (Zero mascot)
                     LivingFlameHeroCard(
@@ -159,7 +170,7 @@ fun TodayScreen(
                     }
 
                     // Daily Routines Strip (Morning / Day / Night)
-                    Spacer(Modifier.height(24.dp))
+                    Spacer(Modifier.height(PromiseLayout.sectionGap))
                     DailyRoutinesSection(
                         activeBucket = state.activeRoutineBucket,
                         routinesByBucket = state.routinesByBucket,
@@ -169,22 +180,22 @@ fun TodayScreen(
                     )
 
                     // Signal Tasks (Hard daily cap: 3/3 total slots)
-                    Spacer(Modifier.height(26.dp))
+                    Spacer(Modifier.height(PromiseLayout.sectionGap))
                     val signalCapFull = state.occupiedSignalSlots >= state.maxSignalSlots
-                    SectionRow(
+                    PromiseSectionHeader(
                         title = "Signal · ${state.occupiedSignalSlots} of ${state.maxSignalSlots}",
-                        trailing = if (signalCapFull) "Slots full" else "+ Add",
-                        trailingColor = if (signalCapFull) colors.streakOrange else colors.violet,
-                        onTrailingClick = { onIntent(TodayIntent.OpenAddTask(TaskKind.SIGNAL)) },
+                        actionLabel = if (signalCapFull) "Slots full" else "+ Add",
+                        actionColor = if (signalCapFull) colors.streakOrange else colors.violet,
+                        onActionClick = { onIntent(TodayIntent.OpenAddTask(TaskKind.SIGNAL)) },
                     )
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
 
                     if (state.signalTasks.isEmpty()) {
                         EmptySignalCard(
                             onAddSignal = { onIntent(TodayIntent.OpenAddTask(TaskKind.SIGNAL)) },
                         )
                     } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
                             state.signalTasks.forEach { task ->
                                 TodayTaskCard(
                                     task = task,
@@ -196,21 +207,21 @@ fun TodayScreen(
                     }
 
                     // Noise Tasks (Unlimited maintenance / busywork)
-                    Spacer(Modifier.height(26.dp))
-                    SectionRow(
+                    Spacer(Modifier.height(PromiseLayout.sectionGap))
+                    PromiseSectionHeader(
                         title = "Noise",
-                        trailing = "+ Add",
-                        trailingColor = colors.textSecondary,
-                        onTrailingClick = { onIntent(TodayIntent.OpenAddTask(TaskKind.NOISE)) },
+                        actionLabel = "+ Add",
+                        actionColor = colors.textSecondary,
+                        onActionClick = { onIntent(TodayIntent.OpenAddTask(TaskKind.NOISE)) },
                     )
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
 
                     if (state.noiseTasks.isEmpty()) {
                         EmptyNoiseCard(
                             onAddNoise = { onIntent(TodayIntent.OpenAddTask(TaskKind.NOISE)) },
                         )
                     } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
                             state.noiseTasks.forEach { task ->
                                 TodayTaskCard(
                                     task = task,
@@ -226,7 +237,7 @@ fun TodayScreen(
                         PromiseText(
                             text = "Hold any task to switch Signal/Noise or delete",
                             style = type.meta,
-                            color = colors.textTertiary,
+                            color = colors.textSecondary,
                             modifier = Modifier.padding(horizontal = 4.dp),
                         )
                     }
@@ -235,8 +246,8 @@ fun TodayScreen(
                 }
             }
 
-            // Bottom Primary CTA floating cleanly on #090B18 (zero divider lines)
-            Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+            // Bottom Primary CTA flush with 16dp screen margins (zero divider lines)
+            Column(modifier = Modifier.padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp)) {
                 PromisePrimaryButton(
                     text = "Start Focus",
                     onClick = onStartFocus,
@@ -246,7 +257,7 @@ fun TodayScreen(
         }
 
         // Transient XP / Streak / Revocation Feedback Pill
-        app.promise.core.designsystem.component.PromiseToastHost(
+        PromiseToastHost(
             toast = state.toast,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -299,16 +310,16 @@ private fun TodayTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(PromiseLayout.topBarHeight)
             .padding(horizontal = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .size(48.dp)
+                .size(PromiseLayout.minTouch)
                 .semantics { contentDescription = "Open daily routines" }
-                .clickable(onClick = onOpenRoutines),
+                .clickable(role = Role.Button, onClick = onOpenRoutines),
             contentAlignment = Alignment.Center,
         ) {
             PromiseMinimalIcon(icon = MinimalIcon.Menu, size = 24.dp)
@@ -325,9 +336,9 @@ private fun TodayTopBar(
 
         Box(
             modifier = Modifier
-                .size(48.dp)
+                .size(PromiseLayout.minTouch)
                 .semantics { contentDescription = "Open settings" }
-                .clickable(onClick = onOpenSettings),
+                .clickable(role = Role.Button, onClick = onOpenSettings),
             contentAlignment = Alignment.Center,
         ) {
             PromiseMinimalIcon(icon = MinimalIcon.Gear, size = 25.dp)
@@ -341,11 +352,21 @@ private fun StatCounter(
     icon: StickerIcon,
     color: Color,
 ) {
+    val slidePx = with(LocalDensity.current) { 8.dp.roundToPx() }
     Row(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PromiseText(text = value, style = PromiseTheme.typography.stat, color = color)
+        AnimatedContent(
+            targetState = value,
+            transitionSpec = {
+                (slideInVertically(tween(180)) { slidePx } + fadeIn(tween(180))) togetherWith
+                    (slideOutVertically(tween(180)) { -slidePx } + fadeOut(tween(140)))
+            },
+            label = "stat_counter_roll",
+        ) { animatedValue ->
+            PromiseText(text = animatedValue, style = PromiseTheme.typography.stat, color = color)
+        }
         PromiseStickerIcon(icon = icon, accentColor = color, size = 23.dp)
     }
 }
@@ -368,67 +389,70 @@ private fun LivingFlameHeroCard(
         label = "flame_icon_color",
     )
 
-    PromisePromoCard(contentPadding = PaddingValues(20.dp)) {
-        Column {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                PromiseStickerIcon(
-                    icon = StickerIcon.Flame,
-                    accentColor = flameColor,
-                    size = 40.dp,
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Bottom,
-                    ) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        PromisePromoCard(contentPadding = PaddingValues(20.dp)) {
+            Column {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    PromiseStickerIcon(
+                        icon = StickerIcon.Flame,
+                        accentColor = flameColor,
+                        size = 56.dp,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
                         PromiseText(
                             text = model.headline,
                             style = type.headline,
                             color = colors.paper,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
                         )
-                        PromiseText(
-                            text = model.trailingStat,
-                            style = type.meta,
-                            color = if (model.isSuperStreak) colors.streakOrange else colors.textSecondary,
-                        )
-                    }
-                    Spacer(Modifier.height(3.dp))
-                    PromiseText(
-                        text = model.subtitle,
-                        style = type.body,
-                        color = colors.textSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (activeBoosterLabel != null) {
                         Spacer(Modifier.height(4.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            PromiseFlatBoltIcon(color = colors.xpBlue, size = 14.dp)
-                            PromiseText(
-                                text = activeBoosterLabel,
-                                style = type.meta,
-                                color = colors.xpBlue,
-                            )
-                        }
+                        PromiseText(
+                            text = model.subtitle,
+                            style = type.body,
+                            color = colors.textSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
+                Spacer(Modifier.height(16.dp))
+                PromiseProgressBar(
+                    progress = model.progress,
+                    fillColor = progressColor,
+                    trackColor = colors.inkNight,
+                    height = 10.dp,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    PromiseText(
+                        text = model.trailingStat,
+                        style = type.meta,
+                        color = if (model.isSuperStreak) colors.streakOrange else colors.textSecondary,
+                    )
+                }
             }
-            Spacer(Modifier.height(14.dp))
-            PromiseProgressBar(
-                progress = model.progress,
-                fillColor = progressColor,
-                trackColor = colors.violetDeepTrack,
-            )
+        }
+
+        if (activeBoosterLabel != null) {
+            Row(
+                modifier = Modifier.padding(horizontal = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PromiseFlatBoltIcon(color = colors.sun, size = 16.dp)
+                PromiseText(
+                    text = activeBoosterLabel,
+                    style = type.meta,
+                    color = colors.sun,
+                )
+            }
         }
     }
 }
@@ -495,32 +519,32 @@ private fun DailyRoutinesSection(
         RoutineBucket.entries.flatMap { routinesByBucket[it].orEmpty() }
     }
 
-    SectionRow(
+    PromiseSectionHeader(
         title = if (routinesByBucket[activeBucket].orEmpty().isEmpty() && visibleRoutines.isNotEmpty()) {
             "Daily Routines"
         } else {
             bucketTitle
         },
-        trailing = "Manage",
-        onTrailingClick = onOpenRoutines,
+        actionLabel = "Manage",
+        actionColor = colors.textSecondary,
+        onActionClick = onOpenRoutines,
     )
 
     if (allBucketsNonEmpty.size > 1) {
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(horizontal = 4.dp)) {
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             RoutineBucket.entries.forEach { bucket ->
                 val isSelected = bucket == activeBucket
-                PromiseText(
-                    text = bucket.name.lowercase().replaceFirstChar { it.uppercase() },
-                    style = PromiseTheme.typography.meta,
-                    color = if (isSelected) colors.paper else colors.textTertiary,
-                    modifier = Modifier.clickable { onSelectBucket(bucket) },
+                PromiseOptionPill(
+                    label = bucket.name.lowercase().replaceFirstChar { it.uppercase() },
+                    selected = isSelected,
+                    onClick = { onSelectBucket(bucket) },
                 )
             }
         }
     }
 
-    Spacer(Modifier.height(10.dp))
+    Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
 
     if (visibleRoutines.isEmpty()) {
         PromiseChip(
@@ -552,10 +576,21 @@ private fun DailyRoutinesSection(
                     else -> colors.violet
                 }
                 PromiseChip(
-                    label = if (item.isCompletedToday) "$label ✓" else label,
+                    label = label,
                     onClick = { onTapRoutine(item.routine.id) },
                     leadingIcon = {
                         PromiseStickerIcon(icon = icon, accentColor = iconColor, size = 22.dp)
+                    },
+                    trailingIcon = if (item.isCompletedToday) {
+                        {
+                            PromiseMinimalIcon(
+                                icon = MinimalIcon.Check,
+                                tint = colors.mint,
+                                size = 16.dp,
+                            )
+                        }
+                    } else {
+                        null
                     },
                 )
             }
@@ -579,11 +614,11 @@ private fun TodayTaskCard(
         TaskOrigin.EXAM_STAGE -> XpEconomy.EXAM_STAGE_XP
         TaskOrigin.MANUAL, TaskOrigin.PROJECT -> XpEconomy.taskBaseXp(task.kind)
     }
-    val originTag = when (task.origin) {
-        TaskOrigin.MANUAL -> if (isSignal) "Signal" else "Noise"
-        TaskOrigin.PROJECT -> "Project"
-        TaskOrigin.HOMEWORK -> "Homework"
-        TaskOrigin.EXAM_STAGE -> "Exam Stage"
+    val subtitle = when (task.origin) {
+        TaskOrigin.MANUAL -> "+$xp XP"
+        TaskOrigin.PROJECT -> "Project · +$xp XP"
+        TaskOrigin.HOMEWORK -> "Homework · +$xp XP"
+        TaskOrigin.EXAM_STAGE -> "Exam Stage · +$xp XP"
     }
 
     // Strictly One Card, One Thought (DESIGN.md): [Leading Icon] + [Title + 1 calm subtitle] + [Right #9178E6 Ring]
@@ -631,9 +666,9 @@ private fun TodayTaskCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 PromiseText(
-                    text = "$originTag · +$xp XP",
+                    text = subtitle,
                     style = type.body,
-                    color = if (task.isCompleted) colors.iconInactive else colors.textSecondary,
+                    color = if (task.isCompleted) colors.textTertiary else colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -644,42 +679,77 @@ private fun TodayTaskCard(
     }
 }
 
+/**
+ * Visualizes the hard 3-Signal daily cap: Slot 1 is an active tactile card with CTA,
+ * while Slots 2 and 3 are flat 64dp 1.5dp outlined placeholders (P2-7).
+ */
 @Composable
 private fun EmptySignalCard(
     onAddSignal: () -> Unit,
 ) {
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
-    PromiseOutlinedCard(
-        onClick = onAddSignal,
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+    Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
+        PromiseOutlinedCard(
+            onClick = onAddSignal,
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+            modifier = Modifier.height(68.dp),
         ) {
-            PromiseStickerIcon(
-                icon = StickerIcon.Bolt,
-                accentColor = colors.streakOrange,
-                size = 30.dp,
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                PromiseText(
-                    text = "Set your first Signal",
-                    style = type.title,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                PromiseStickerIcon(
+                    icon = StickerIcon.Bolt,
+                    accentColor = colors.streakOrange,
+                    size = 28.dp,
                 )
-                PromiseText(
-                    text = "Up to 3 high-leverage tasks today (+${XpEconomy.SIGNAL_TASK_XP} XP)",
-                    style = type.body,
-                    color = colors.textSecondary,
+                Column(modifier = Modifier.weight(1f)) {
+                    PromiseText(
+                        text = "Slot 1 · Add your top Signal",
+                        style = type.title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    PromiseText(
+                        text = "+${XpEconomy.SIGNAL_TASK_XP} XP · High-leverage focus",
+                        style = type.meta,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                    )
+                }
+                PromiseMinimalIcon(
+                    icon = MinimalIcon.Plus,
+                    tint = colors.violet,
+                    size = 22.dp,
                 )
             }
-            PromiseMinimalIcon(
-                icon = MinimalIcon.Plus,
-                tint = colors.violet,
-                size = 22.dp,
-            )
+        }
+
+        listOf(2, 3).forEach { slotNumber ->
+            PromiseInfoRow(
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                modifier = Modifier.height(64.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PromiseText(
+                        text = "Slot $slotNumber · Open Signal slot",
+                        style = type.body,
+                        color = colors.textTertiary,
+                        maxLines = 1,
+                    )
+                    PromiseText(
+                        text = "+${XpEconomy.SIGNAL_TASK_XP} XP",
+                        style = type.meta,
+                        color = colors.textTertiary,
+                    )
+                }
+            }
         }
     }
 }
@@ -713,7 +783,7 @@ private fun EmptyNoiseCard(
                 PromiseText(
                     text = "Tap to log quick Noise tasks (+${XpEconomy.NOISE_TASK_XP} XP)",
                     style = type.body,
-                    color = colors.textTertiary,
+                    color = colors.textSecondary,
                 )
             }
             PromiseMinimalIcon(
@@ -726,55 +796,29 @@ private fun EmptyNoiseCard(
 }
 
 @Composable
-private fun SectionRow(
-    title: String,
-    trailing: String,
-    trailingColor: Color = PromiseTheme.colors.textSecondary,
-    onTrailingClick: (() -> Unit)? = null,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        PromiseText(
-            text = title,
-            style = PromiseTheme.typography.sectionLabel,
-            color = PromiseTheme.colors.textSecondary,
-        )
-        PromiseText(
-            text = trailing,
-            style = PromiseTheme.typography.meta,
-            color = trailingColor,
-            modifier = if (onTrailingClick != null) Modifier.clickable(onClick = onTrailingClick) else Modifier,
-        )
-    }
-}
-
-@Composable
 private fun TodayLoadingSkeleton(modifier: Modifier = Modifier) {
-    val slate = PromiseTheme.colors.slateRaised
+    val colors = PromiseTheme.colors
     Column(
-        modifier = modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = modifier.padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(112.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(slate.copy(alpha = 0.55f)),
+                .height(132.dp)
+                .clip(PromiseShapes.card)
+                .background(colors.inkNight)
+                .border(PromiseLedge.stroke, colors.slateRaised, PromiseShapes.card),
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         repeat(3) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(72.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(slate.copy(alpha = 0.35f)),
+                    .clip(PromiseShapes.card)
+                    .background(colors.inkNight)
+                    .border(PromiseLedge.stroke, colors.slateRaised, PromiseShapes.card),
             )
         }
     }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,25 +28,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.promise.core.designsystem.component.PromiseDestructiveButton
+import app.promise.core.designsystem.component.PromiseInfoRow
+import app.promise.core.designsystem.component.PromiseOptionPill
 import app.promise.core.designsystem.component.PromiseOutlinedCard
 import app.promise.core.designsystem.component.PromisePrimaryButton
 import app.promise.core.designsystem.component.PromiseSecondaryButton
 import app.promise.core.designsystem.component.PromiseSegmentedPair
+import app.promise.core.designsystem.component.PromiseSheetHeader
 import app.promise.core.designsystem.component.PromiseSheetModal
 import app.promise.core.designsystem.component.PromiseText
 import app.promise.core.designsystem.component.PromiseTextField
-import app.promise.core.designsystem.component.TactileLedgeBox
 import app.promise.core.designsystem.icon.MinimalIcon
 import app.promise.core.designsystem.icon.PromiseMinimalIcon
 import app.promise.core.designsystem.icon.PromiseStickerIcon
 import app.promise.core.designsystem.icon.StickerIcon
+import app.promise.core.designsystem.theme.PromiseLayout
 import app.promise.core.designsystem.theme.PromiseTheme
 import app.promise.core.domain.model.ProjectTask
 import app.promise.core.domain.model.TaskKind
 import app.promise.core.domain.xp.XpEconomy
+import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -105,41 +113,6 @@ internal fun ProjectsModalHost(
 }
 
 @Composable
-private fun SheetHeader(
-    title: String,
-    onClose: () -> Unit,
-    leadingIcon: (@Composable () -> Unit)? = null,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            leadingIcon?.invoke()
-            PromiseText(
-                text = title,
-                style = PromiseTheme.typography.headline,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        PromiseMinimalIcon(
-            icon = MinimalIcon.Close,
-            tint = PromiseTheme.colors.textSecondary,
-            size = 22.dp,
-            modifier = Modifier
-                .padding(start = 12.dp)
-                .clickable(onClick = onClose),
-        )
-    }
-}
-
-@Composable
 private fun ColorPaletteRow(
     selectedColorHex: Long,
     onSelect: (Long) -> Unit,
@@ -149,53 +122,33 @@ private fun ColorPaletteRow(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PROJECT_COLOR_PALETTE.forEach { hex ->
+        PROJECT_COLOR_PALETTE.forEachIndexed { index, hex ->
             val isSelected = hex == selectedColorHex
             Box(
                 modifier = Modifier
-                    .size(34.dp)
-                    .then(
-                        if (isSelected) {
-                            Modifier.border(width = 2.5.dp, color = colors.paper, shape = CircleShape)
-                        } else {
-                            Modifier
-                        },
+                    .size(PromiseLayout.minTouch)
+                    .semantics { contentDescription = "Color option ${index + 1}" }
+                    .clickable(role = Role.Button) { onSelect(hex) },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isSelected) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .border(width = 2.dp, color = colors.paper, shape = CircleShape),
                     )
-                    .padding(if (isSelected) 3.dp else 0.dp)
-                    .clip(CircleShape)
-                    .background(Color(hex))
-                    .clickable { onSelect(hex) },
-            )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color(hex)),
+                )
+            }
         }
-    }
-}
-
-@Composable
-private fun DeadlinePresetPill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = PromiseTheme.colors
-    TactileLedgeBox(
-        fillColor = if (selected) colors.paper else colors.slateRaised,
-        ledgeColor = if (selected) colors.paperLedge else colors.slateLedge,
-        cornerRadius = 999.dp,
-        ledgeHeight = 3.5.dp,
-        onClick = onClick,
-        contentAlignment = Alignment.Center,
-        contentPadding = PaddingValues(horizontal = 14.dp),
-        modifier = Modifier.height(38.dp),
-    ) {
-        PromiseText(
-            text = label,
-            style = PromiseTheme.typography.meta,
-            color = if (selected) colors.inkNight else colors.paper,
-            maxLines = 1,
-        )
     }
 }
 
@@ -214,7 +167,7 @@ private fun CreateProjectSheetContent(
             .fillMaxWidth()
             .verticalScroll(rememberScrollState()),
     ) {
-        SheetHeader(
+        PromiseSheetHeader(
             title = "New Project",
             onClose = { onIntent(ProjectsIntent.DismissModal) },
         )
@@ -224,6 +177,7 @@ private fun CreateProjectSheetContent(
             value = modal.name,
             onValueChange = { onIntent(ProjectsIntent.UpdateCreateProjectName(it)) },
             placeholder = "e.g. Promise Android v1, Portfolio",
+            isError = modal.validationError != null,
             onImeAction = { onIntent(ProjectsIntent.SubmitCreateProject) },
         )
         if (modal.validationError != null) {
@@ -233,13 +187,13 @@ private fun CreateProjectSheetContent(
 
         Spacer(Modifier.height(18.dp))
         PromiseText(text = "Color tag", style = type.sectionLabel, color = colors.textSecondary)
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
         ColorPaletteRow(
             selectedColorHex = modal.colorHex,
             onSelect = { onIntent(ProjectsIntent.SelectCreateProjectColor(it)) },
         )
 
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(14.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -254,20 +208,20 @@ private fun CreateProjectSheetContent(
                 )
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            DeadlinePresetPill(
+            PromiseOptionPill(
                 label = "None",
                 selected = modal.deadlineOffsetDays == null,
                 onClick = { onIntent(ProjectsIntent.SelectCreateProjectDeadlineOffset(null)) },
             )
             DEADLINE_PRESET_DAYS.forEach { days ->
-                DeadlinePresetPill(
+                PromiseOptionPill(
                     label = "${days}d",
                     selected = modal.deadlineOffsetDays == days,
                     onClick = { onIntent(ProjectsIntent.SelectCreateProjectDeadlineOffset(days)) },
@@ -275,7 +229,7 @@ private fun CreateProjectSheetContent(
             }
         }
 
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(18.dp))
         PromisePrimaryButton(
             text = "Create Project",
             onClick = { onIntent(ProjectsIntent.SubmitCreateProject) },
@@ -294,13 +248,21 @@ private fun EditProjectSheetContent(
     val type = PromiseTheme.typography
     val presetDates = DEADLINE_PRESET_DAYS.map { days -> days to logicalDate.plusDays(days.toLong()) }
     val hasCustomCurrentDate = modal.deadlineDate != null && presetDates.none { it.second == modal.deadlineDate }
+    var armedDelete by remember(modal.projectId) { mutableStateOf(false) }
+
+    LaunchedEffect(armedDelete) {
+        if (armedDelete) {
+            delay(4_000L)
+            armedDelete = false
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState()),
     ) {
-        SheetHeader(
+        PromiseSheetHeader(
             title = "Edit Project",
             onClose = { onIntent(ProjectsIntent.DismissModal) },
         )
@@ -310,6 +272,7 @@ private fun EditProjectSheetContent(
             value = modal.name,
             onValueChange = { onIntent(ProjectsIntent.UpdateEditProjectName(it)) },
             placeholder = "Project name",
+            isError = modal.validationError != null,
             onImeAction = { onIntent(ProjectsIntent.SubmitEditProject) },
         )
         if (modal.validationError != null) {
@@ -319,13 +282,13 @@ private fun EditProjectSheetContent(
 
         Spacer(Modifier.height(18.dp))
         PromiseText(text = "Color tag", style = type.sectionLabel, color = colors.textSecondary)
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
         ColorPaletteRow(
             selectedColorHex = modal.colorHex,
             onSelect = { onIntent(ProjectsIntent.SelectEditProjectColor(it)) },
         )
 
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(14.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -340,21 +303,21 @@ private fun EditProjectSheetContent(
                 )
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            DeadlinePresetPill(
+            PromiseOptionPill(
                 label = "None",
                 selected = modal.deadlineDate == null,
                 onClick = { onIntent(ProjectsIntent.SelectEditProjectDeadline(null)) },
             )
             if (hasCustomCurrentDate) {
                 modal.deadlineDate?.let { customDate ->
-                    DeadlinePresetPill(
+                    PromiseOptionPill(
                         label = customDate.format(SHEET_DATE_FORMAT),
                         selected = true,
                         onClick = {},
@@ -362,7 +325,7 @@ private fun EditProjectSheetContent(
                 }
             }
             presetDates.forEach { (days, date) ->
-                DeadlinePresetPill(
+                PromiseOptionPill(
                     label = "+${days}d",
                     selected = modal.deadlineDate == date,
                     onClick = { onIntent(ProjectsIntent.SelectEditProjectDeadline(date)) },
@@ -370,13 +333,14 @@ private fun EditProjectSheetContent(
             }
         }
 
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(18.dp))
         PromisePrimaryButton(
             text = "Save Changes",
             onClick = { onIntent(ProjectsIntent.SubmitEditProject) },
         )
-        Spacer(Modifier.height(12.dp))
-        if (modal.hasCompletedTodayTasks) {
+
+        Spacer(Modifier.height(28.dp))
+        if (armedDelete && modal.hasCompletedTodayTasks) {
             PromiseText(
                 text = "Completed tasks pushed to Today will revoke today's XP.",
                 style = type.meta,
@@ -385,8 +349,14 @@ private fun EditProjectSheetContent(
             )
         }
         PromiseDestructiveButton(
-            text = "Delete Project",
-            onClick = { onIntent(ProjectsIntent.DeleteProject(modal.projectId)) },
+            text = if (armedDelete) "Tap again to delete" else "Delete Project",
+            onClick = {
+                if (armedDelete) {
+                    onIntent(ProjectsIntent.DeleteProject(modal.projectId))
+                } else {
+                    armedDelete = true
+                }
+            },
         )
     }
 }
@@ -405,7 +375,7 @@ private fun AddTaskSheetContent(
             .fillMaxWidth()
             .verticalScroll(rememberScrollState()),
     ) {
-        SheetHeader(
+        PromiseSheetHeader(
             title = "Add Task",
             onClose = { onIntent(ProjectsIntent.DismissModal) },
         )
@@ -415,6 +385,7 @@ private fun AddTaskSheetContent(
             value = modal.title,
             onValueChange = { onIntent(ProjectsIntent.UpdateAddTaskTitle(it)) },
             placeholder = "e.g. Finalize Firestore rules",
+            isError = modal.validationError != null,
             onImeAction = { onIntent(ProjectsIntent.SubmitAddTask) },
         )
         if (modal.validationError != null) {
@@ -424,8 +395,8 @@ private fun AddTaskSheetContent(
 
         Spacer(Modifier.height(16.dp))
         PromiseSegmentedPair(
-            leftLabel = "Signal · ${XpEconomy.SIGNAL_TASK_XP}",
-            rightLabel = "Noise · ${XpEconomy.NOISE_TASK_XP}",
+            leftLabel = "Signal",
+            rightLabel = "Noise",
             isLeftSelected = isSignal,
             onSelectLeft = { onIntent(ProjectsIntent.SelectAddTaskKind(TaskKind.SIGNAL)) },
             onSelectRight = { onIntent(ProjectsIntent.SelectAddTaskKind(TaskKind.NOISE)) },
@@ -447,9 +418,15 @@ private fun AddTaskSheetContent(
 
         Spacer(Modifier.height(12.dp))
         PromiseText(
-            text = "Check-based only. Long-press any task later to push it to Today.",
+            text = if (isSignal) {
+                "+${XpEconomy.SIGNAL_TASK_XP} XP · High-leverage milestone · Long-press later to push to Today"
+            } else {
+                "+${XpEconomy.NOISE_TASK_XP} XP · Maintenance task · Long-press later to push to Today"
+            },
             style = type.meta,
             color = colors.textSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
 
         Spacer(Modifier.height(20.dp))
@@ -483,7 +460,7 @@ private fun TaskActionsSheetContent(
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        SheetHeader(
+        PromiseSheetHeader(
             title = task.title,
             onClose = { onIntent(ProjectsIntent.DismissModal) },
         )
@@ -499,10 +476,10 @@ private fun TaskActionsSheetContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    PromiseStickerIcon(
-                        icon = StickerIcon.Flame,
-                        accentColor = colors.streakOrange,
-                        size = 28.dp,
+                    PromiseMinimalIcon(
+                        icon = MinimalIcon.Plus,
+                        tint = colors.paper,
+                        size = 24.dp,
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         PromiseText(text = "Push to Today", style = type.title)
@@ -521,7 +498,7 @@ private fun TaskActionsSheetContent(
             }
             Spacer(Modifier.height(10.dp))
         } else if (isSyncedToday) {
-            PromiseOutlinedCard(
+            PromiseInfoRow(
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
             ) {
                 Row(
@@ -529,10 +506,10 @@ private fun TaskActionsSheetContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    PromiseStickerIcon(
-                        icon = StickerIcon.Flame,
-                        accentColor = colors.violet,
-                        size = 28.dp,
+                    PromiseMinimalIcon(
+                        icon = MinimalIcon.Check,
+                        tint = colors.mint,
+                        size = 22.dp,
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         PromiseText(text = "Synced with Today", style = type.title)
@@ -601,12 +578,12 @@ private fun SignalSlotsFullSheetContent(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        SheetHeader(
+        PromiseSheetHeader(
             title = "Signal slots full (3/3)",
             onClose = { onIntent(ProjectsIntent.DismissModal) },
             leadingIcon = {
                 PromiseStickerIcon(
-                    icon = StickerIcon.Flame,
+                    icon = StickerIcon.Bolt,
                     accentColor = colors.streakOrange,
                     size = 28.dp,
                 )
@@ -614,12 +591,23 @@ private fun SignalSlotsFullSheetContent(
         )
         Spacer(Modifier.height(14.dp))
         PromiseText(
-            text = "Delete an existing Signal task in Today to replace it, or push \"${task.title}\" as Noise.",
+            text = "Delete an existing Signal task in Today to replace it, or push this task as Noise:",
             style = type.body,
             color = colors.textSecondary,
             modifier = Modifier.fillMaxWidth(),
         )
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(10.dp))
+        PromiseInfoRow(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            PromiseText(
+                text = "\"${task.title}\"",
+                style = type.title,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(20.dp))
         PromisePrimaryButton(
             text = "Push as Noise (+${XpEconomy.NOISE_TASK_XP} XP)",
             onClick = { onIntent(ProjectsIntent.ConfirmPushTaskAsNoise(task.id)) },

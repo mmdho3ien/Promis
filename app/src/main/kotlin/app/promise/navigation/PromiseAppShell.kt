@@ -78,9 +78,9 @@ import app.promise.core.designsystem.icon.StickerIcon
 import app.promise.core.designsystem.sound.PromiseSoundCue
 import app.promise.core.designsystem.theme.PromiseLayout
 import app.promise.core.designsystem.theme.PromiseTheme
-import app.promise.core.domain.achievement.AchievementCategory
 import app.promise.core.domain.quest.ChestReward
 import app.promise.feature.progress.ProgressRoute
+import app.promise.feature.progress.achievementVisualFor
 import app.promise.feature.projects.ProjectsRoute
 import app.promise.feature.routines.RoutinesRoute
 import app.promise.feature.study.StudyRoute
@@ -357,16 +357,10 @@ private fun GlobalCelebrationHost(
         }
 
         is PromiseCelebrationEvent.AchievementUnlocked -> {
-            val (icon, accent) = when (displayed.levelUp.category) {
-                AchievementCategory.DEEP_SCHOLAR -> StickerIcon.Book to colors.mint
-                AchievementCategory.CHAPTER_MASTER -> StickerIcon.Cap to colors.xpBlue
-                AchievementCategory.ACE_STUDENT -> StickerIcon.Trophy to colors.sun
-                AchievementCategory.TASK_CRUSHER -> StickerIcon.Bolt to colors.violetIcon
-                AchievementCategory.FINISHER -> StickerIcon.Rocket to colors.streakOrange
-                AchievementCategory.INFERNO -> StickerIcon.Flame to colors.streakOrange
-                AchievementCategory.UNSTOPPABLE -> StickerIcon.Crown to colors.sun
-                AchievementCategory.IRON_HABIT -> StickerIcon.Sun to colors.mintSoft
-            }
+            val (icon, accent) = achievementVisualFor(
+                category = displayed.levelUp.category,
+                colors = colors,
+            )
             PromiseCelebrationOverlay(
                 visible = visible,
                 celebrationKey = displayed.id,

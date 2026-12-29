@@ -384,6 +384,7 @@ fun PromiseChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
 ) {
     val colors = PromiseTheme.colors
     TactileLedgeBox(
@@ -397,7 +398,7 @@ fun PromiseChip(
         modifier = modifier.height(40.dp),
     ) {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             leadingIcon?.invoke()
@@ -408,6 +409,7 @@ fun PromiseChip(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            trailingIcon?.invoke()
         }
     }
 }

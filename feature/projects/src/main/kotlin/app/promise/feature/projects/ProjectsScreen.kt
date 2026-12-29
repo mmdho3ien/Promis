@@ -1,13 +1,8 @@
 package app.promise.feature.projects
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,9 +15,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,12 +25,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.promise.core.data.repository.ProjectWithTasks
@@ -45,15 +39,19 @@ import app.promise.core.designsystem.component.PromiseFeedbackPill
 import app.promise.core.designsystem.component.PromiseOutlinedCard
 import app.promise.core.designsystem.component.PromisePrimaryButton
 import app.promise.core.designsystem.component.PromiseProgressBar
-import app.promise.core.designsystem.component.PromisePromoCard
-import app.promise.core.designsystem.component.PromiseSecondaryButton
+import app.promise.core.designsystem.component.PromiseSectionHeader
 import app.promise.core.designsystem.component.PromiseText
+import app.promise.core.designsystem.component.PromiseToastHost
+import app.promise.core.designsystem.component.PromiseTopBar
 import app.promise.core.designsystem.icon.MinimalIcon
 import app.promise.core.designsystem.icon.PromiseFlatBoltIcon
 import app.promise.core.designsystem.icon.PromiseMinimalIcon
 import app.promise.core.designsystem.icon.PromiseStickerIcon
 import app.promise.core.designsystem.icon.StickerIcon
 import app.promise.core.designsystem.sound.PromiseSoundCue
+import app.promise.core.designsystem.theme.PromiseLayout
+import app.promise.core.designsystem.theme.PromiseLedge
+import app.promise.core.designsystem.theme.PromiseShapes
 import app.promise.core.designsystem.theme.PromiseTheme
 import app.promise.core.domain.model.ProjectTask
 import app.promise.core.domain.model.TaskKind
@@ -103,7 +101,6 @@ fun ProjectsScreen(
             ProjectDetailContent(
                 item = selectedProject,
                 logicalDate = state.logicalDate,
-                showClearedBanner = state.clearedBannerProjectId == selectedProject.project.id,
                 onIntent = onIntent,
             )
         } else {
@@ -114,7 +111,7 @@ fun ProjectsScreen(
         }
 
         // Transient XP / Project Clear / Rank-Up / Warning Pill
-        app.promise.core.designsystem.component.PromiseToastHost(
+        PromiseToastHost(
             toast = state.toast,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -169,21 +166,11 @@ private fun ProjectsHubContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
-                .padding(start = 20.dp, end = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .height(PromiseLayout.topBarHeight)
+                .padding(horizontal = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PromiseText(text = "Projects", style = type.display)
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .semantics { contentDescription = "New project" }
-                    .clickable { onIntent(ProjectsIntent.OpenCreateProject) },
-                contentAlignment = Alignment.Center,
-            ) {
-                PromiseMinimalIcon(icon = MinimalIcon.Plus, size = 24.dp)
-            }
         }
 
         if (state.isLoading) {
@@ -222,15 +209,15 @@ private fun ProjectsHubContent(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = PromiseLayout.screenMargin, vertical = 10.dp),
             ) {
                 if (active.isNotEmpty()) {
-                    ProjectsSectionHeader(
+                    PromiseSectionHeader(
                         title = "Active",
-                        trailing = "${active.size}",
+                        actionLabel = "${active.size}",
                     )
-                    Spacer(Modifier.height(12.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+                    Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
                         active.forEach { item ->
                             ProjectSummaryCard(
                                 item = item,
@@ -244,14 +231,14 @@ private fun ProjectsHubContent(
 
                 if (cleared.isNotEmpty()) {
                     if (active.isNotEmpty()) {
-                        Spacer(Modifier.height(28.dp))
+                        Spacer(Modifier.height(PromiseLayout.sectionGap))
                     }
-                    ProjectsSectionHeader(
+                    PromiseSectionHeader(
                         title = "Cleared",
-                        trailing = "${cleared.size}",
+                        actionLabel = "${cleared.size}",
                     )
-                    Spacer(Modifier.height(12.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+                    Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
                         cleared.forEach { item ->
                             ProjectSummaryCard(
                                 item = item,
@@ -268,7 +255,7 @@ private fun ProjectsHubContent(
         }
 
         // Floating primary CTA on #090B18 (zero divider lines)
-        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp)) {
             PromisePrimaryButton(
                 text = "New Project",
                 onClick = { onIntent(ProjectsIntent.OpenCreateProject) },
@@ -292,20 +279,19 @@ private fun ProjectSummaryCard(
     val project = item.project
     val accent = Color(project.colorHex)
     val isCleared = project.clearBonusAwarded && item.totalCount > 0 && item.completedCount == item.totalCount
+    val deadline = project.deadlineDate
+    val isOverdue = !isCleared && deadline != null && deadline.isBefore(logicalDate)
 
-    val subtitle = buildString {
-        if (item.totalCount == 0) {
-            append("No tasks yet")
-        } else {
-            append("${item.completedCount} of ${item.totalCount} tasks")
-        }
-        val deadline = project.deadlineDate
-        when {
-            isCleared -> append(" · Cleared")
-            deadline != null && deadline.isBefore(logicalDate) -> append(" · Overdue")
-            deadline != null -> append(" · Due ${deadline.format(PROJECT_DATE_FORMAT)}")
-            else -> append(" · +${XpEconomy.PROJECT_CLEAR_BONUS_XP} XP bonus")
-        }
+    val countText = if (item.totalCount == 0) {
+        "No tasks yet"
+    } else {
+        "${item.completedCount} of ${item.totalCount} tasks"
+    }
+    val statusText = when {
+        isCleared -> "Cleared"
+        isOverdue -> "Overdue"
+        deadline != null -> "Due ${deadline.format(PROJECT_DATE_FORMAT)}"
+        else -> "+${XpEconomy.PROJECT_CLEAR_BONUS_XP} XP bonus"
     }
 
     PromiseOutlinedCard(
@@ -331,13 +317,24 @@ private fun ProjectSummaryCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(2.dp))
-                PromiseText(
-                    text = subtitle,
-                    style = type.body,
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PromiseText(
+                        text = "$countText · ",
+                        style = type.body,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                    )
+                    PromiseText(
+                        text = statusText,
+                        style = type.body,
+                        color = if (isOverdue) colors.rose else colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 PromiseProgressBar(
                     progress = item.completionFraction,
@@ -358,7 +355,6 @@ private fun ProjectSummaryCard(
 private fun ProjectDetailContent(
     item: ProjectWithTasks,
     logicalDate: LocalDate,
-    showClearedBanner: Boolean,
     onIntent: (ProjectsIntent) -> Unit,
 ) {
     val colors = PromiseTheme.colors
@@ -378,39 +374,18 @@ private fun ProjectDetailContent(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Style Board 03 · Top Bar: Back (left), "Projects" (center), Edit + Plus (right)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp)
-                .padding(horizontal = 8.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .align(Alignment.CenterStart)
-                    .semantics { contentDescription = "Back to projects" }
-                    .clickable { onIntent(ProjectsIntent.ReturnToHub) },
-                contentAlignment = Alignment.Center,
-            ) {
-                PromiseMinimalIcon(icon = MinimalIcon.Back, size = 24.dp)
-            }
-
-            PromiseText(
-                text = "Projects",
-                style = type.title.copy(fontSize = 18.sp),
-                modifier = Modifier.align(Alignment.Center),
-            )
-
-            Row(
-                modifier = Modifier.align(Alignment.CenterEnd),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+        PromiseTopBar(
+            title = "Projects",
+            onBack = { onIntent(ProjectsIntent.ReturnToHub) },
+            backContentDescription = "Back to projects",
+            trailingSlot = {
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(PromiseLayout.minTouch)
                         .semantics { contentDescription = "Edit project" }
-                        .clickable { onIntent(ProjectsIntent.OpenEditProject(project.id)) },
+                        .clickable(role = Role.Button) {
+                            onIntent(ProjectsIntent.OpenEditProject(project.id))
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     PromiseMinimalIcon(
@@ -419,23 +394,14 @@ private fun ProjectDetailContent(
                         size = 20.dp,
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .semantics { contentDescription = "Add task" }
-                        .clickable { onIntent(ProjectsIntent.OpenAddTask(project.id)) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    PromiseMinimalIcon(icon = MinimalIcon.Plus, size = 24.dp)
-                }
-            }
-        }
+            },
+        )
 
         Column(
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = PromiseLayout.screenMargin, vertical = 6.dp),
         ) {
             // Centered Hero matching Style Board 03 · Projects (Detail View)
             Column(
@@ -452,7 +418,7 @@ private fun ProjectDetailContent(
                 Spacer(Modifier.height(12.dp))
                 PromiseText(
                     text = project.name,
-                    style = type.display.copy(fontSize = 25.sp, textAlign = TextAlign.Center),
+                    style = type.display.copy(textAlign = TextAlign.Center),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -479,47 +445,12 @@ private fun ProjectDetailContent(
                     progress = item.completionFraction,
                     fillColor = accent,
                     height = 8.dp,
-                    modifier = Modifier.width(190.dp),
+                    modifier = Modifier.fillMaxWidth(0.62f),
                 )
             }
 
-            AnimatedVisibility(
-                visible = showClearedBanner,
-                enter = fadeIn(tween(200)) + slideInVertically(initialOffsetY = { -it / 4 }),
-                exit = fadeOut(tween(150)),
-            ) {
-                Column {
-                    Spacer(Modifier.height(20.dp))
-                    PromisePromoCard(contentPadding = PaddingValues(18.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            PromiseStickerIcon(
-                                icon = StickerIcon.Trophy,
-                                accentColor = colors.sun,
-                                size = 38.dp,
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                PromiseText(text = "Project Cleared!", style = type.headline)
-                                PromiseText(
-                                    text = "+${XpEconomy.PROJECT_CLEAR_BONUS_XP} XP one-time bonus added to your ledger",
-                                    style = type.body,
-                                    color = colors.textSecondary,
-                                )
-                            }
-                            PromiseSecondaryButton(
-                                text = "Nice",
-                                onClick = { onIntent(ProjectsIntent.DismissClearedBanner) },
-                            )
-                        }
-                    }
-                }
-            }
-
             if (item.tasks.isEmpty()) {
-                Spacer(Modifier.height(28.dp))
+                Spacer(Modifier.height(PromiseLayout.sectionGap))
                 PromiseOutlinedCard(
                     onClick = { onIntent(ProjectsIntent.OpenAddTask(project.id)) },
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
@@ -551,13 +482,13 @@ private fun ProjectDetailContent(
                 }
             } else {
                 if (signalTasks.isNotEmpty()) {
-                    Spacer(Modifier.height(28.dp))
-                    ProjectsSectionHeader(
+                    Spacer(Modifier.height(PromiseLayout.sectionGap))
+                    PromiseSectionHeader(
                         title = "Signal Tasks",
-                        trailing = "${XpEconomy.SIGNAL_TASK_XP} XP",
+                        actionLabel = "${XpEconomy.SIGNAL_TASK_XP} XP",
                     )
-                    Spacer(Modifier.height(12.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+                    Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
                         signalTasks.forEach { task ->
                             ProjectTaskRowCard(
                                 task = task,
@@ -570,13 +501,13 @@ private fun ProjectDetailContent(
                 }
 
                 if (noiseTasks.isNotEmpty()) {
-                    Spacer(Modifier.height(28.dp))
-                    ProjectsSectionHeader(
+                    Spacer(Modifier.height(PromiseLayout.sectionGap))
+                    PromiseSectionHeader(
                         title = "Noise Tasks",
-                        trailing = "${XpEconomy.NOISE_TASK_XP} XP",
+                        actionLabel = "${XpEconomy.NOISE_TASK_XP} XP",
                     )
-                    Spacer(Modifier.height(12.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+                    Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
                         noiseTasks.forEach { task ->
                             ProjectTaskRowCard(
                                 task = task,
@@ -587,13 +518,21 @@ private fun ProjectDetailContent(
                         }
                     }
                 }
+
+                Spacer(Modifier.height(14.dp))
+                PromiseText(
+                    text = "Long-press any task for + Today & options",
+                    style = type.meta,
+                    color = colors.textSecondary,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
             }
 
             Spacer(Modifier.height(16.dp))
         }
 
         // Floating primary CTA on #090B18 (zero divider lines)
-        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp)) {
             PromisePrimaryButton(
                 text = "Add Task",
                 onClick = { onIntent(ProjectsIntent.OpenAddTask(project.id)) },
@@ -620,10 +559,10 @@ private fun ProjectTaskRowCard(
     val subtitle = when {
         task.isCompleted -> "Completed"
         task.pushedToTodayDate == logicalDate -> "Added to Today"
-        else -> "Hold for + Today & options"
+        else -> null
     }
 
-    // Strictly One Card, One Thought (DESIGN.md): [Leading Icon] + [Title + 1 calm subtitle] + [Right #9178E6 Ring]
+    // Strictly One Card, One Thought (DESIGN.md): [Leading Icon] + [Title + optional status] + [Right #9178E6 Ring]
     PromiseOutlinedCard(
         onClick = {
             if (!task.isCompleted && soundEnabled) {
@@ -661,13 +600,15 @@ private fun ProjectTaskRowCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                PromiseText(
-                    text = subtitle,
-                    style = type.body,
-                    color = if (task.isCompleted) colors.iconInactive else colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (subtitle != null) {
+                    PromiseText(
+                        text = subtitle,
+                        style = type.body,
+                        color = if (task.isCompleted) colors.textTertiary else colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
 
             PromiseCompletionRing(checked = task.isCompleted)
@@ -676,49 +617,60 @@ private fun ProjectTaskRowCard(
 }
 
 @Composable
-private fun ProjectsSectionHeader(
-    title: String,
-    trailing: String,
-) {
-    val colors = PromiseTheme.colors
-    val type = PromiseTheme.typography
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        PromiseText(
-            text = title,
-            style = type.sectionLabel,
-            color = colors.paper,
-        )
-        PromiseText(
-            text = trailing,
-            style = type.meta,
-            color = colors.textSecondary,
-        )
-    }
-}
-
-@Composable
 private fun ProjectsLoadingSkeleton(modifier: Modifier = Modifier) {
     val colors = PromiseTheme.colors
+    val cardShape = PromiseShapes.card
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = PromiseLayout.screenMargin, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap),
     ) {
         repeat(3) {
-            Box(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(82.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(colors.slateRaised.copy(alpha = 0.5f)),
-            )
+                    .height(92.dp)
+                    .clip(cardShape)
+                    .background(colors.inkNight)
+                    .border(PromiseLedge.stroke, colors.slateRaised, cardShape)
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(colors.slateRaised),
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.55f)
+                            .height(14.dp)
+                            .clip(PromiseShapes.pill)
+                            .background(colors.slateRaised),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.38f)
+                            .height(10.dp)
+                            .clip(PromiseShapes.pill)
+                            .background(colors.slateRaised),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(PromiseShapes.pill)
+                            .background(colors.slateRaised),
+                    )
+                }
+            }
         }
     }
 }

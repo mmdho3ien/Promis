@@ -1,17 +1,18 @@
 package app.promise.feature.today
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -19,6 +20,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.promise.core.designsystem.component.PromiseCompletionRing
@@ -27,6 +30,7 @@ import app.promise.core.designsystem.component.PromiseOutlinedCard
 import app.promise.core.designsystem.component.PromisePrimaryButton
 import app.promise.core.designsystem.component.PromiseSecondaryButton
 import app.promise.core.designsystem.component.PromiseSegmentedPair
+import app.promise.core.designsystem.component.PromiseSheetHeader
 import app.promise.core.designsystem.component.PromiseSheetModal
 import app.promise.core.designsystem.component.PromiseText
 import app.promise.core.designsystem.component.PromiseTextField
@@ -97,21 +101,34 @@ private fun AddTaskSheetContent(
     val type = PromiseTheme.typography
     val isSignal = modal.selectedKind == TaskKind.SIGNAL
     val signalFull = occupiedSignalSlots >= maxSignalSlots
+    val focusRequester = remember { FocusRequester() }
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    PromiseSheetHeader(
+        title = if (isSignal) "New Signal" else "New Noise",
+        onClose = { onIntent(TodayIntent.DismissModal) },
+    )
+
+    Spacer(Modifier.height(10.dp))
+
+    PromiseTextField(
+        value = modal.draftTitle,
+        onValueChange = { onIntent(TodayIntent.UpdateDraftTitle(it)) },
+        placeholder = if (isSignal) "What moves the needle today?" else "Quick task or chore",
+        isError = modal.validationError != null,
+        onImeAction = { onIntent(TodayIntent.SubmitNewTask) },
+        modifier = Modifier.focusRequester(focusRequester),
+    )
+
+    if (modal.validationError != null) {
+        Spacer(Modifier.height(8.dp))
         PromiseText(
-            text = if (isSignal) "New Signal" else "New Noise",
-            style = type.headline,
-        )
-        PromiseMinimalIcon(
-            icon = MinimalIcon.Close,
-            tint = colors.textSecondary,
-            size = 22.dp,
-            modifier = Modifier.clickable { onIntent(TodayIntent.DismissModal) },
+            text = modal.validationError,
+            style = type.meta,
+            color = colors.rose,
         )
     }
 
@@ -144,7 +161,7 @@ private fun AddTaskSheetContent(
     PromiseText(
         text = if (isSignal) {
             if (signalFull) {
-                "Signal slots full ($occupiedSignalSlots/$maxSignalSlots) · Submitting lets you replace one or add as Noise"
+                "Slots full ($occupiedSignalSlots/$maxSignalSlots) · Submitting lets you replace one or add as Noise"
             } else {
                 "High-leverage task · +${XpEconomy.SIGNAL_TASK_XP} XP · $occupiedSignalSlots of $maxSignalSlots slots used"
             }
@@ -153,25 +170,9 @@ private fun AddTaskSheetContent(
         },
         style = type.body,
         color = if (isSignal && signalFull) colors.streakOrange else colors.textSecondary,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
     )
-
-    Spacer(Modifier.height(14.dp))
-
-    PromiseTextField(
-        value = modal.draftTitle,
-        onValueChange = { onIntent(TodayIntent.UpdateDraftTitle(it)) },
-        placeholder = if (isSignal) "What moves the needle today?" else "Quick task or chore",
-        onImeAction = { onIntent(TodayIntent.SubmitNewTask) },
-    )
-
-    if (modal.validationError != null) {
-        Spacer(Modifier.height(8.dp))
-        PromiseText(
-            text = modal.validationError,
-            style = type.meta,
-            color = colors.rose,
-        )
-    }
 
     Spacer(Modifier.height(18.dp))
 
@@ -182,7 +183,7 @@ private fun AddTaskSheetContent(
 }
 
 @Composable
-private fun SignalSlotsFullSheetContent(
+private fun ColumnScope.SignalSlotsFullSheetContent(
     modal: TodayModal.SignalSlotsFull,
     existingSignals: List<TodayTask>,
     onIntent: (TodayIntent) -> Unit,
@@ -190,34 +191,31 @@ private fun SignalSlotsFullSheetContent(
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        PromiseStickerIcon(
-            icon = StickerIcon.Flame,
-            accentColor = colors.streakOrange,
-            size = 34.dp,
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            PromiseText(
-                text = "Signal slots full (3/3)",
-                style = type.headline,
+    PromiseSheetHeader(
+        title = "Signal slots full (3/3)",
+        onClose = { onIntent(TodayIntent.DismissModal) },
+        leadingIcon = {
+            PromiseStickerIcon(
+                icon = StickerIcon.Bolt,
+                accentColor = colors.streakOrange,
+                size = 28.dp,
             )
-            Spacer(Modifier.height(2.dp))
-            PromiseText(
-                text = "Delete an existing Signal task to replace it, or add as Noise.",
-                style = type.body,
-                color = colors.textSecondary,
-            )
-        }
-    }
+        },
+    )
+    PromiseText(
+        text = "Delete an existing Signal task to replace it, or add as Noise.",
+        style = type.body,
+        color = colors.textSecondary,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
 
-    Spacer(Modifier.height(16.dp))
+    Spacer(Modifier.height(14.dp))
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .weight(1f, fill = false)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -247,6 +245,7 @@ private fun SignalSlotsFullSheetContent(
                             style = type.meta,
                             color = if (signal.isCompleted) colors.rose else colors.textSecondary,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     PromiseSecondaryButton(
@@ -289,40 +288,21 @@ private fun TaskActionsSheetContent(
     val isSignal = task.kind == TaskKind.SIGNAL
     val oppositeKind = if (isSignal) TaskKind.NOISE else TaskKind.SIGNAL
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            PromiseText(
-                text = task.title,
-                style = type.headline,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(2.dp))
-            PromiseText(
-                text = buildString {
-                    append(if (isSignal) "Signal" else "Noise")
-                    append(" · +")
-                    append(XpEconomy.taskBaseXp(task.kind))
-                    append(" XP")
-                    if (task.isCompleted) append(" · Completed")
-                },
-                style = type.body,
-                color = colors.textSecondary,
-            )
-        }
-        PromiseMinimalIcon(
-            icon = MinimalIcon.Close,
-            tint = colors.textSecondary,
-            size = 22.dp,
-            modifier = Modifier
-                .padding(start = 12.dp)
-                .clickable { onIntent(TodayIntent.DismissModal) },
-        )
-    }
+    PromiseSheetHeader(
+        title = task.title,
+        onClose = { onIntent(TodayIntent.DismissModal) },
+    )
+    PromiseText(
+        text = buildString {
+            append(if (isSignal) "Signal" else "Noise")
+            append(" · +")
+            append(XpEconomy.taskBaseXp(task.kind))
+            append(" XP")
+            if (task.isCompleted) append(" · Completed")
+        },
+        style = type.body,
+        color = colors.textSecondary,
+    )
 
     Spacer(Modifier.height(16.dp))
 
@@ -335,12 +315,12 @@ private fun TaskActionsSheetContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            PromiseCompletionRing(checked = task.isCompleted)
             PromiseText(
                 text = if (task.isCompleted) "Mark incomplete (undo XP)" else "Mark complete",
                 style = type.title,
                 modifier = Modifier.weight(1f),
             )
+            PromiseCompletionRing(checked = task.isCompleted)
         }
     }
 
@@ -364,7 +344,7 @@ private fun TaskActionsSheetContent(
         }
     }
 
-    Spacer(Modifier.height(16.dp))
+    Spacer(Modifier.height(18.dp))
 
     PromiseDestructiveButton(
         text = "Delete task",
@@ -386,7 +366,7 @@ private fun TaskActionsSheetContent(
 }
 
 @Composable
-private fun RolloverReviewSheetContent(
+private fun ColumnScope.RolloverReviewSheetContent(
     modal: TodayModal.RolloverReview,
     yesterdayTasks: List<TodayTask>,
     onIntent: (TodayIntent) -> Unit,
@@ -394,15 +374,16 @@ private fun RolloverReviewSheetContent(
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
     val hasBlockedSignals = modal.blockedSignalTasks.isNotEmpty()
+    val blockedCount = modal.blockedSignalTasks.size
 
-    PromiseText(
-        text = if (hasBlockedSignals) "Signal slots full (3/3)" else "Yesterday's unfinished tasks",
-        style = type.headline,
+    PromiseSheetHeader(
+        title = if (hasBlockedSignals) "Signal slots full (3/3)" else "Yesterday's unfinished",
+        onClose = { onIntent(TodayIntent.DismissModal) },
     )
-    Spacer(Modifier.height(4.dp))
     PromiseText(
         text = if (hasBlockedSignals) {
-            "${modal.blockedSignalTasks.size} Signal task couldn't fit today's 3-slot cap. Move as Noise or leave behind."
+            val noun = if (blockedCount == 1) "Signal task" else "Signal tasks"
+            "$blockedCount $noun couldn't fit today's 3-slot cap. Move as Noise or leave behind."
         } else {
             "Pick what still matters today and leave the rest behind."
         },
@@ -416,6 +397,7 @@ private fun RolloverReviewSheetContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .weight(1f, fill = false)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -470,12 +452,9 @@ private fun RolloverReviewSheetContent(
 
     Spacer(Modifier.height(10.dp))
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.Center,
-    ) {
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         PromiseSecondaryButton(
-            text = "Dismiss banner",
+            text = "Dismiss",
             onClick = { onIntent(TodayIntent.DismissRolloverBanner) },
         )
     }

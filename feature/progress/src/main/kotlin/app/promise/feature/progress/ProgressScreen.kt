@@ -2,12 +2,8 @@ package app.promise.feature.progress
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,10 +25,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,12 +43,14 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.promise.core.data.repository.ProgressOverview
 import app.promise.core.designsystem.component.PromiseFeedbackPill
+import app.promise.core.designsystem.component.PromiseInfoRow
 import app.promise.core.designsystem.component.PromiseOutlinedCard
 import app.promise.core.designsystem.component.PromiseProgressBar
 import app.promise.core.designsystem.component.PromisePromoCard
 import app.promise.core.designsystem.component.PromiseRankCrest
-import app.promise.core.designsystem.component.PromiseSecondaryButton
+import app.promise.core.designsystem.component.PromiseSectionHeader
 import app.promise.core.designsystem.component.PromiseText
+import app.promise.core.designsystem.component.PromiseToastHost
 import app.promise.core.designsystem.component.TactileLedgeBox
 import app.promise.core.designsystem.component.rankCrestPaletteForLevel
 import app.promise.core.designsystem.icon.MinimalIcon
@@ -54,6 +59,9 @@ import app.promise.core.designsystem.icon.PromiseMinimalIcon
 import app.promise.core.designsystem.icon.PromiseStickerIcon
 import app.promise.core.designsystem.icon.StickerIcon
 import app.promise.core.designsystem.theme.PromiseColorScheme
+import app.promise.core.designsystem.theme.PromiseLayout
+import app.promise.core.designsystem.theme.PromiseLedge
+import app.promise.core.designsystem.theme.PromiseShapes
 import app.promise.core.designsystem.theme.PromiseTheme
 import app.promise.core.domain.achievement.AchievementCategory
 import app.promise.core.domain.achievement.AchievementEngine
@@ -69,7 +77,7 @@ import java.util.Locale
 private fun formatNumber(value: Int): String =
     NumberFormat.getIntegerInstance(Locale.US).format(value)
 
-internal fun achievementVisualFor(
+fun achievementVisualFor(
     category: AchievementCategory,
     colors: PromiseColorScheme,
 ): Pair<StickerIcon, Color> = when (category) {
@@ -134,7 +142,7 @@ fun ProgressScreen(
             )
         }
 
-        app.promise.core.designsystem.component.PromiseToastHost(
+        PromiseToastHost(
             toast = state.toast,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -176,23 +184,58 @@ private fun ProgressContent(
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
     val rank = overview.rankProgress
+    val currentLevel = rank.currentRank.level
     val nextRank = rank.nextRank
-    val crestPalette = rankCrestPaletteForLevel(rank.currentRank.level)
+    val crestPalette = rankCrestPaletteForLevel(currentLevel)
     val cycle = overview.weeklyQuestCycle
+    val canRerollAny = cycle != null && !cycle.rerollUsed && cycle.allQuests.any { !it.isCompleted }
+    var isRerollMode by remember(cycle?.weekAnchorSaturday, cycle?.rerollUsed) { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = PromiseLayout.screenMargin, vertical = 14.dp),
     ) {
-        // 1. Centered Rank Hero (1:1 Style Board 04 · Progress, zero mascot)
+        // 1. Centered Rank Hero: 128dp crest above title, real 40dp prev/next neighbor crests
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(24.dp))
+                    .semantics { contentDescription = "Open rank ladder" }
+                    .clickable(role = Role.Button) { onIntent(ProgressIntent.OpenRankLadder) }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (currentLevel > 1) {
+                    PromiseRankCrest(
+                        rankLevel = currentLevel - 1,
+                        size = 40.dp,
+                    )
+                } else {
+                    Spacer(Modifier.width(40.dp))
+                }
+                PromiseRankCrest(
+                    rankLevel = currentLevel,
+                    size = 128.dp,
+                )
+                if (currentLevel < 10) {
+                    PromiseRankCrest(
+                        rankLevel = currentLevel + 1,
+                        size = 40.dp,
+                    )
+                } else {
+                    Spacer(Modifier.width(40.dp))
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
             PromiseText(
-                text = "Rank ${rank.currentRank.level} · ${rank.currentRank.displayName}",
+                text = "Rank $currentLevel · ${rank.currentRank.displayName}",
                 style = type.display.copy(textAlign = TextAlign.Center),
             )
             Spacer(Modifier.height(6.dp))
@@ -200,7 +243,7 @@ private fun ProgressContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                PromiseStickerIcon(icon = StickerIcon.Clock, accentColor = colors.xpBlue, size = 20.dp)
+                PromiseStickerIcon(icon = StickerIcon.Bolt, accentColor = colors.xpBlue, size = 20.dp)
                 val xpLine = if (nextRank != null) {
                     "${formatNumber(rank.totalXp)} / ${formatNumber(nextRank.requiredXp)} XP to ${nextRank.displayName}"
                 } else {
@@ -217,7 +260,7 @@ private fun ProgressContent(
                 progress = rank.progressFraction,
                 fillColor = crestPalette.accent,
                 height = 6.dp,
-                modifier = Modifier.width(190.dp),
+                modifier = Modifier.fillMaxWidth(0.62f),
             )
 
             if (boosterLabel != null) {
@@ -226,7 +269,7 @@ private fun ProgressContent(
                     fillColor = colors.slateRaised,
                     ledgeColor = colors.slateLedge,
                     cornerRadius = 999.dp,
-                    ledgeHeight = 3.5.dp,
+                    ledgeHeight = PromiseLedge.compact,
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -249,28 +292,17 @@ private fun ProgressContent(
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(24.dp))
-                    .clickable { onIntent(ProgressIntent.OpenRankLadder) }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-            ) {
-                PromiseRankCrest(
-                    rankLevel = rank.currentRank.level,
-                    size = 92.dp,
-                    showNeighbors = true,
-                )
-            }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
+                    .heightIn(min = PromiseLayout.minTouch)
                     .clip(RoundedCornerShape(16.dp))
-                    .clickable { onIntent(ProgressIntent.OpenFreezeInfo) }
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .semantics { contentDescription = "View freeze wallets info" }
+                    .clickable(role = Role.Button) { onIntent(ProgressIntent.OpenFreezeInfo) }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -287,7 +319,7 @@ private fun ProgressContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    PromiseStickerIcon(icon = StickerIcon.Flame, accentColor = colors.streakOrange, size = 20.dp)
+                    PromiseStickerIcon(icon = StickerIcon.Freeze, accentColor = colors.mintSoft, size = 20.dp)
                     PromiseText(
                         text = "${overview.streakState.routineFreezeWallet}/${StreakState.MAX_ROUTINE_FREEZES} Routine",
                         style = type.meta,
@@ -300,7 +332,10 @@ private fun ProgressContent(
         // 2. Weekly Reward Chest Banner (unlocked or claimed)
         if (cycle != null && cycle.isChestUnlocked) {
             Spacer(Modifier.height(22.dp))
-            PromisePromoCard(contentPadding = PaddingValues(18.dp)) {
+            PromisePromoCard(
+                onClick = { onIntent(ProgressIntent.OpenWeeklyChest) },
+                contentPadding = PaddingValues(18.dp),
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -319,15 +354,22 @@ private fun ProgressContent(
                             color = colors.textSecondary,
                         )
                     }
-                    PromiseSecondaryButton(
-                        text = "Open",
-                        onClick = { onIntent(ProgressIntent.OpenWeeklyChest) },
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        PromiseText(text = "Open", style = type.meta, color = colors.paper)
+                        PromiseMinimalIcon(
+                            icon = MinimalIcon.ChevronRight,
+                            tint = colors.paper,
+                            size = 20.dp,
+                        )
+                    }
                 }
             }
         } else if (cycle != null && cycle.chestOpened) {
             Spacer(Modifier.height(22.dp))
-            PromiseOutlinedCard(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)) {
+            PromiseInfoRow(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -351,31 +393,55 @@ private fun ProgressContent(
         }
 
         // 3. Weekly Quests
-        Spacer(Modifier.height(28.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PromiseText(text = "Weekly Quests", style = type.sectionLabel, color = colors.textSecondary)
-            if (cycle != null && !cycle.rerollUsed) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    PromiseMinimalIcon(icon = MinimalIcon.Refresh, tint = colors.violet, size = 15.dp)
-                    PromiseText(text = "1 reroll", style = type.meta, color = colors.violet)
+        Spacer(Modifier.height(PromiseLayout.sectionGap))
+        PromiseSectionHeader(
+            title = "Weekly Quests",
+            trailingContent = {
+                if (canRerollAny) {
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = PromiseLayout.minTouch)
+                            .clip(RoundedCornerShape(14.dp))
+                            .semantics {
+                                contentDescription = if (isRerollMode) "Cancel quest reroll" else "Reroll a weekly quest"
+                            }
+                            .clickable(role = Role.Button) { isRerollMode = !isRerollMode }
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        PromiseMinimalIcon(
+                            icon = MinimalIcon.Refresh,
+                            tint = if (isRerollMode) colors.paper else colors.violet,
+                            size = 18.dp,
+                        )
+                        PromiseText(
+                            text = if (isRerollMode) "Cancel" else "1 reroll",
+                            style = type.meta,
+                            color = if (isRerollMode) colors.paper else colors.violet,
+                        )
+                    }
+                } else {
+                    PromiseText(
+                        text = "Resets Sat 4:00 AM",
+                        style = type.meta,
+                        color = colors.textTertiary,
+                    )
                 }
-            } else {
-                PromiseText(text = "Resets Sat 4:00 AM", style = type.meta, color = colors.textTertiary)
-            }
+            },
+        )
+        AnimatedVisibility(visible = isRerollMode && canRerollAny) {
+            PromiseText(
+                text = "Tap an unfinished quest below to reroll it",
+                style = type.meta,
+                color = colors.violet,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+            )
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
 
         if (cycle == null) {
-            PromiseOutlinedCard(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp)) {
+            PromiseInfoRow(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp)) {
                 PromiseText(
                     text = "Preparing this week's quests...",
                     style = type.body,
@@ -383,13 +449,16 @@ private fun ProgressContent(
                 )
             }
         } else {
-            val rerollAvailable = !cycle.rerollUsed
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
                 cycle.allQuests.forEach { quest ->
+                    val selectableForReroll = isRerollMode && !cycle.rerollUsed && !quest.isCompleted
                     WeeklyQuestRowCard(
                         quest = quest,
-                        canReroll = rerollAvailable && !quest.isCompleted,
-                        onClick = { onIntent(ProgressIntent.OpenRerollQuest(quest.tier)) },
+                        selectableForReroll = selectableForReroll,
+                        onClick = {
+                            isRerollMode = false
+                            onIntent(ProgressIntent.OpenRerollQuest(quest.tier))
+                        },
                     )
                 }
             }
@@ -405,22 +474,12 @@ private fun ProgressContent(
             }
         }
 
-        // 4. Achievements (ALL 8 visible Day 1, flat 60dp rows matching Style Board 04 · Progress)
-        Spacer(Modifier.height(28.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PromiseText(text = "Achievements", style = type.sectionLabel, color = colors.textSecondary)
-            PromiseText(
-                text = "8 total · $unlockedLevelsCount/64",
-                style = type.meta,
-                color = colors.textSecondary,
-            )
-        }
+        // 4. Achievements (ALL 8 visible Day 1, flat rows matching Style Board 04 · Progress)
+        Spacer(Modifier.height(PromiseLayout.sectionGap))
+        PromiseSectionHeader(
+            title = "Achievements",
+            actionLabel = "8 total · $unlockedLevelsCount/64",
+        )
         Spacer(Modifier.height(8.dp))
 
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -439,7 +498,7 @@ private fun ProgressContent(
 @Composable
 private fun WeeklyQuestRowCard(
     quest: ActiveWeeklyQuest,
-    canReroll: Boolean,
+    selectableForReroll: Boolean,
     onClick: () -> Unit,
 ) {
     val colors = PromiseTheme.colors
@@ -451,7 +510,7 @@ private fun WeeklyQuestRowCard(
     }
     val accent = when (quest.tier) {
         QuestTier.BRONZE -> colors.streakOrange
-        QuestTier.SILVER -> colors.xpBlue
+        QuestTier.SILVER -> colors.sky
         QuestTier.GOLD -> colors.sun
     }
     val statusText = when {
@@ -463,10 +522,7 @@ private fun WeeklyQuestRowCard(
         else -> "${quest.currentValue} / ${quest.template.primaryTarget}"
     }
 
-    PromiseOutlinedCard(
-        onClick = if (canReroll) onClick else null,
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-    ) {
+    val rowContent: @Composable () -> Unit = {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -487,12 +543,35 @@ private fun WeeklyQuestRowCard(
                     height = 6.dp,
                 )
             }
-            PromiseText(
-                text = statusText,
-                style = type.meta,
-                color = if (quest.isCompleted) colors.mintSoft else colors.textSecondary,
-                maxLines = 1,
-            )
+            if (selectableForReroll) {
+                PromiseMinimalIcon(
+                    icon = MinimalIcon.Refresh,
+                    tint = colors.violet,
+                    size = 20.dp,
+                )
+            } else {
+                PromiseText(
+                    text = statusText,
+                    style = type.meta,
+                    color = if (quest.isCompleted) colors.mintSoft else colors.textSecondary,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+
+    if (selectableForReroll) {
+        PromiseOutlinedCard(
+            onClick = onClick,
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+        ) {
+            rowContent()
+        }
+    } else {
+        PromiseInfoRow(
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+        ) {
+            rowContent()
         }
     }
 }
@@ -521,10 +600,10 @@ private fun AchievementRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(60.dp)
+            .heightIn(min = 60.dp)
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp),
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -565,35 +644,74 @@ private fun AchievementRow(
 @Composable
 private fun ProgressLoadingSkeleton() {
     val colors = PromiseTheme.colors
+    val cardShape = PromiseShapes.card
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 18.dp),
+            .padding(horizontal = PromiseLayout.screenMargin, vertical = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(
             modifier = Modifier
-                .width(210.dp)
-                .height(34.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(colors.slateRaised.copy(alpha = 0.5f)),
+                .size(width = 120.dp, height = 130.dp)
+                .clip(cardShape)
+                .background(colors.inkNight)
+                .border(PromiseLedge.stroke, colors.slateRaised, cardShape),
         )
         Box(
             modifier = Modifier
-                .size(width = 88.dp, height = 96.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(colors.slateRaised.copy(alpha = 0.5f)),
+                .width(200.dp)
+                .height(26.dp)
+                .clip(PromiseShapes.pill)
+                .background(colors.slateRaised),
         )
-        Spacer(Modifier.height(10.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.62f)
+                .height(6.dp)
+                .clip(PromiseShapes.pill)
+                .background(colors.slateRaised),
+        )
+        Spacer(Modifier.height(14.dp))
         repeat(3) {
-            Box(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(74.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(colors.slateRaised.copy(alpha = 0.5f)),
-            )
+                    .clip(cardShape)
+                    .background(colors.inkNight)
+                    .border(PromiseLedge.stroke, colors.slateRaised, cardShape)
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(29.dp)
+                        .clip(CircleShape)
+                        .background(colors.slateRaised),
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.6f)
+                            .height(14.dp)
+                            .clip(PromiseShapes.pill)
+                            .background(colors.slateRaised),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(PromiseShapes.pill)
+                            .background(colors.slateRaised),
+                    )
+                }
+            }
         }
     }
 }

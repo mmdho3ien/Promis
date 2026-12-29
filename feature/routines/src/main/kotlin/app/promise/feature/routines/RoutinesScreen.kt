@@ -1,14 +1,11 @@
 package app.promise.feature.routines
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,8 +26,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -41,17 +37,23 @@ import app.promise.core.data.repository.RoutineFreezeSummary
 import app.promise.core.data.repository.RoutineWithTodayLog
 import app.promise.core.designsystem.component.PromiseCompletionRing
 import app.promise.core.designsystem.component.PromiseFeedbackPill
+import app.promise.core.designsystem.component.PromiseInfoRow
 import app.promise.core.designsystem.component.PromiseOutlinedCard
 import app.promise.core.designsystem.component.PromisePrimaryButton
-import app.promise.core.designsystem.component.PromiseProgressBar
 import app.promise.core.designsystem.component.PromisePromoCard
+import app.promise.core.designsystem.component.PromiseSectionHeader
 import app.promise.core.designsystem.component.PromiseText
+import app.promise.core.designsystem.component.PromiseToastHost
+import app.promise.core.designsystem.component.PromiseTopBar
 import app.promise.core.designsystem.icon.MinimalIcon
 import app.promise.core.designsystem.icon.PromiseFlatBoltIcon
 import app.promise.core.designsystem.icon.PromiseMinimalIcon
 import app.promise.core.designsystem.icon.PromiseStickerIcon
 import app.promise.core.designsystem.icon.StickerIcon
 import app.promise.core.designsystem.sound.PromiseSoundCue
+import app.promise.core.designsystem.theme.PromiseLayout
+import app.promise.core.designsystem.theme.PromiseLedge
+import app.promise.core.designsystem.theme.PromiseShapes
 import app.promise.core.designsystem.theme.PromiseTheme
 import app.promise.core.domain.model.RoutineBucket
 import app.promise.core.domain.model.RoutineMode
@@ -101,41 +103,11 @@ fun RoutinesScreen(
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Header
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .padding(horizontal = 8.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .align(Alignment.CenterStart)
-                        .semantics { contentDescription = "Back" }
-                        .clickable(onClick = onBack),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    PromiseMinimalIcon(icon = MinimalIcon.Back, size = 24.dp)
-                }
-
-                PromiseText(
-                    text = "Daily Routines",
-                    style = type.title,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .align(Alignment.CenterEnd)
-                        .semantics { contentDescription = "New routine" }
-                        .clickable { onIntent(RoutinesIntent.OpenCreate()) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    PromiseMinimalIcon(icon = MinimalIcon.Plus, size = 24.dp)
-                }
-            }
+            // Single clear Add CTA at bottom (no duplicate + icon in top bar)
+            PromiseTopBar(
+                title = "Daily Routines",
+                onBack = onBack,
+            )
 
             if (state.isLoading) {
                 RoutinesLoadingSkeleton(modifier = Modifier.weight(1f))
@@ -144,7 +116,7 @@ fun RoutinesScreen(
                     modifier = Modifier
                         .weight(1f)
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp),
                 ) {
                     // Shared Routine Freeze Wallet Card (Snowflake die-cut sticker, max 3)
                     RoutineFreezeWalletCard(
@@ -155,21 +127,28 @@ fun RoutinesScreen(
                     )
 
                     if (state.isEmpty) {
-                        Spacer(Modifier.height(24.dp))
+                        Spacer(Modifier.height(PromiseLayout.sectionGap))
                         EmptyRoutinesCard(
-                            onAdd = { onIntent(RoutinesIntent.OpenCreate()) },
+                            onAddInBucket = { bucket -> onIntent(RoutinesIntent.OpenCreate(bucket)) },
                         )
                     } else {
                         RoutineBucket.entries.forEach { bucket ->
                             val items = state.routinesByBucket[bucket].orEmpty()
                             if (items.isNotEmpty()) {
-                                Spacer(Modifier.height(26.dp))
-                                BucketSectionHeader(
-                                    bucket = bucket,
-                                    onAddInBucket = { onIntent(RoutinesIntent.OpenCreate(bucket)) },
+                                Spacer(Modifier.height(PromiseLayout.sectionGap))
+                                val bucketLabel = when (bucket) {
+                                    RoutineBucket.MORNING -> "Morning"
+                                    RoutineBucket.DAY -> "Day"
+                                    RoutineBucket.NIGHT -> "Night"
+                                }
+                                PromiseSectionHeader(
+                                    title = bucketLabel,
+                                    actionLabel = "+ Add",
+                                    actionColor = colors.violet,
+                                    onActionClick = { onIntent(RoutinesIntent.OpenCreate(bucket)) },
                                 )
-                                Spacer(Modifier.height(12.dp))
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+                                Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
                                     items.forEach { item ->
                                         RoutineRowCard(
                                             item = item,
@@ -185,7 +164,7 @@ fun RoutinesScreen(
                         PromiseText(
                             text = "Hold any routine to adjust counter, edit, or delete",
                             style = type.meta,
-                            color = colors.textTertiary,
+                            color = colors.textSecondary,
                             modifier = Modifier.padding(horizontal = 4.dp),
                         )
                     }
@@ -194,8 +173,8 @@ fun RoutinesScreen(
                 }
             }
 
-            // Bottom Primary CTA floating cleanly on #090B18
-            Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
+            // Bottom Primary CTA flush with 16dp screen margins
+            Column(modifier = Modifier.padding(horizontal = PromiseLayout.screenMargin, vertical = 10.dp)) {
                 PromisePrimaryButton(
                     text = "Add Routine",
                     onClick = { onIntent(RoutinesIntent.OpenCreate()) },
@@ -204,7 +183,7 @@ fun RoutinesScreen(
         }
 
         // Transient Toast Pill (Milestones, Rank-Up, CRUD feedback)
-        app.promise.core.designsystem.component.PromiseToastHost(
+        PromiseToastHost(
             toast = state.toast,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -247,11 +226,8 @@ private fun RoutineFreezeWalletCard(
     val type = PromiseTheme.typography
     val isFull = summary.routineFreezeWallet >= summary.maxRoutineFreezes
     val cycleDays = summary.consecutivePerfectRoutineDays
-    val progress = if (isFull) {
-        1f
-    } else {
-        (cycleDays.toFloat() / summary.daysPerFreezeEarn.toFloat()).coerceIn(0.05f, 1f)
-    }
+    val totalSegments = summary.daysPerFreezeEarn.coerceAtLeast(1)
+    val filledSegments = if (isFull) totalSegments else cycleDays.coerceIn(0, totalSegments)
 
     PromisePromoCard(contentPadding = PaddingValues(20.dp)) {
         Column {
@@ -261,8 +237,8 @@ private fun RoutineFreezeWalletCard(
             ) {
                 PromiseStickerIcon(
                     icon = StickerIcon.Freeze,
-                    accentColor = colors.sky,
-                    size = 38.dp,
+                    accentColor = colors.mintSoft,
+                    size = 40.dp,
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
@@ -280,13 +256,13 @@ private fun RoutineFreezeWalletCard(
                         PromiseText(
                             text = if (isFull) "Max" else "$cycleDays/${summary.daysPerFreezeEarn}d",
                             style = type.meta,
-                            color = if (isFull) colors.sky else colors.textSecondary,
+                            color = if (isFull) colors.mintSoft else colors.textSecondary,
                         )
                     }
                     Spacer(Modifier.height(3.dp))
                     PromiseText(
                         text = when {
-                            isPerfectToday -> "All $totalActive routines completed today ✓"
+                            isPerfectToday -> "All $totalActive routines completed today"
                             totalActive > 0 -> "$completedToday of $totalActive done today · 7 perfect days = +1 Freeze"
                             else -> "Auto-saves missed routines · 7 perfect days = +1 Freeze"
                         },
@@ -297,44 +273,27 @@ private fun RoutineFreezeWalletCard(
                 }
             }
             Spacer(Modifier.height(14.dp))
-            PromiseProgressBar(
-                progress = progress,
-                fillColor = colors.sky,
-                trackColor = colors.violetDeepTrack,
-            )
+            // 7 discrete day segments (8dp height, 4dp gap, 220ms fill tween) — P2-5
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                repeat(totalSegments) { index ->
+                    val segColor by animateColorAsState(
+                        targetValue = if (index < filledSegments) colors.mintSoft else colors.inkNight,
+                        animationSpec = tween(220),
+                        label = "freeze_day_seg_$index",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(8.dp)
+                            .clip(CircleShape)
+                            .background(segColor),
+                    )
+                }
+            }
         }
-    }
-}
-
-@Composable
-private fun BucketSectionHeader(
-    bucket: RoutineBucket,
-    onAddInBucket: () -> Unit,
-) {
-    val colors = PromiseTheme.colors
-    val label = when (bucket) {
-        RoutineBucket.MORNING -> "Morning"
-        RoutineBucket.DAY -> "Day"
-        RoutineBucket.NIGHT -> "Night"
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        PromiseText(
-            text = label,
-            style = PromiseTheme.typography.sectionLabel,
-            color = colors.textSecondary,
-        )
-        PromiseText(
-            text = "+ Add",
-            style = PromiseTheme.typography.meta,
-            color = colors.violet,
-            modifier = Modifier.clickable(onClick = onAddInBucket),
-        )
     }
 }
 
@@ -404,25 +363,16 @@ private fun RoutineRowCard(
                 PromiseText(
                     text = "${item.displayedStreak}d streak",
                     style = type.body,
-                    color = if (done) colors.iconInactive else colors.textSecondary,
+                    color = if (done) colors.textTertiary else colors.textSecondary,
                     maxLines = 1,
                 )
             }
 
             if (routine.mode == RoutineMode.COUNTER && !done) {
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(colors.slateRaised)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    PromiseText(
-                        text = "${item.log.currentCount}/${item.log.targetCount}",
-                        style = type.meta,
-                        color = colors.paper,
-                    )
-                }
+                RoutineCounterRing(
+                    currentCount = item.log.currentCount,
+                    targetCount = item.log.targetCount,
+                )
             } else {
                 PromiseCompletionRing(checked = done)
             }
@@ -430,54 +380,143 @@ private fun RoutineRowCard(
     }
 }
 
+/**
+ * 34dp progress ring with 2.5dp violet arc and centered count so counter rows read cleanly
+ * as status indicators rather than a nested button inside a clickable card.
+ */
 @Composable
-private fun EmptyRoutinesCard(onAdd: () -> Unit) {
+private fun RoutineCounterRing(
+    currentCount: Int,
+    targetCount: Int,
+) {
     val colors = PromiseTheme.colors
-    val type = PromiseTheme.typography
-    PromiseOutlinedCard(
-        onClick = onAdd,
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+    val fraction = (currentCount.toFloat() / targetCount.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+    Box(
+        modifier = Modifier.size(34.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            PromiseStickerIcon(icon = StickerIcon.Sun, accentColor = colors.sun, size = 32.dp)
-            Column(modifier = Modifier.weight(1f)) {
-                PromiseText(text = "Build your daily baseline", style = type.title)
-                PromiseText(
-                    text = "Everyday Check or Counter habits across Morning, Day & Night",
-                    style = type.body,
-                    color = colors.textSecondary,
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val sw = 2.5.dp.toPx()
+            val inset = sw / 2f
+            val arcSize = androidx.compose.ui.geometry.Size(size.width - sw, size.height - sw)
+            drawArc(
+                color = colors.slateRaised,
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = androidx.compose.ui.geometry.Offset(inset, inset),
+                size = arcSize,
+                style = Stroke(width = sw),
+            )
+            if (fraction > 0f) {
+                drawArc(
+                    color = colors.violet,
+                    startAngle = -90f,
+                    sweepAngle = 360f * fraction,
+                    useCenter = false,
+                    topLeft = androidx.compose.ui.geometry.Offset(inset, inset),
+                    size = arcSize,
+                    style = Stroke(width = sw, cap = StrokeCap.Round),
                 )
             }
-            PromiseMinimalIcon(icon = MinimalIcon.Plus, tint = colors.violet, size = 22.dp)
+        }
+        PromiseText(
+            text = currentCount.toString(),
+            style = PromiseTheme.typography.meta,
+            color = colors.paper,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun EmptyRoutinesCard(onAddInBucket: (RoutineBucket) -> Unit) {
+    val colors = PromiseTheme.colors
+    val type = PromiseTheme.typography
+    Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
+        PromiseOutlinedCard(
+            onClick = { onAddInBucket(RoutineBucket.MORNING) },
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                PromiseStickerIcon(icon = StickerIcon.Sun, accentColor = colors.sun, size = 28.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    PromiseText(text = "Morning · Sunlight & stretch", style = type.title)
+                    PromiseText(
+                        text = "Tap to create your first Morning habit",
+                        style = type.body,
+                        color = colors.textSecondary,
+                    )
+                }
+                PromiseMinimalIcon(icon = MinimalIcon.Plus, tint = colors.violet, size = 22.dp)
+            }
+        }
+
+        PromiseInfoRow(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                PromiseStickerIcon(icon = StickerIcon.Droplet, accentColor = colors.xpBlue, size = 28.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    PromiseText(text = "Day · Hydrate 6x", style = type.title, color = colors.textSecondary)
+                    PromiseText(
+                        text = "Counter routine for midday habits",
+                        style = type.meta,
+                        color = colors.textTertiary,
+                    )
+                }
+            }
+        }
+
+        PromiseInfoRow(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                PromiseStickerIcon(icon = StickerIcon.Book, accentColor = colors.violet, size = 28.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    PromiseText(text = "Night · Wind down & read", style = type.title, color = colors.textSecondary)
+                    PromiseText(
+                        text = "Evening habit to close your day",
+                        style = type.meta,
+                        color = colors.textTertiary,
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
 private fun RoutinesLoadingSkeleton(modifier: Modifier = Modifier) {
-    val slate = PromiseTheme.colors.slateRaised
+    val colors = PromiseTheme.colors
     Column(
-        modifier = modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = modifier.padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(108.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(slate.copy(alpha = 0.55f)),
+                .height(116.dp)
+                .clip(PromiseShapes.card)
+                .background(colors.inkNight)
+                .border(PromiseLedge.stroke, colors.slateRaised, PromiseShapes.card),
         )
         repeat(3) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(70.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(slate.copy(alpha = 0.35f)),
+                    .clip(PromiseShapes.card)
+                    .background(colors.inkNight)
+                    .border(PromiseLedge.stroke, colors.slateRaised, PromiseShapes.card),
             )
         }
     }

@@ -15,9 +15,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -30,7 +35,10 @@ import app.promise.core.designsystem.component.PromisePrimaryButton
 import app.promise.core.designsystem.component.PromiseProgressBar
 import app.promise.core.designsystem.component.PromisePromoCard
 import app.promise.core.designsystem.component.PromiseSecondaryButton
+import app.promise.core.designsystem.component.PromiseSheetHeader
+import app.promise.core.designsystem.component.PromiseSheetModal
 import app.promise.core.designsystem.component.PromiseText
+import app.promise.core.designsystem.component.PromiseTopBar
 import app.promise.core.designsystem.component.TactileLedgeBox
 import app.promise.core.designsystem.icon.MinimalIcon
 import app.promise.core.designsystem.icon.PromiseFlatBoltIcon
@@ -38,13 +46,22 @@ import app.promise.core.designsystem.icon.PromiseMinimalIcon
 import app.promise.core.designsystem.icon.PromiseStickerIcon
 import app.promise.core.designsystem.icon.StickerIcon
 import app.promise.core.designsystem.sound.PromiseSoundCue
+import app.promise.core.designsystem.theme.PromiseLayout
+import app.promise.core.designsystem.theme.PromiseLedge
 import app.promise.core.designsystem.theme.PromiseTheme
+import app.promise.core.designsystem.theme.solidBlockLedge
 import app.promise.core.domain.model.ExamStage
 import app.promise.core.domain.model.StudyOutputTag
 import app.promise.core.domain.model.StudyTargetType
 import app.promise.core.domain.study.ExamReadinessPulse
 import app.promise.core.domain.xp.XpEconomy
 import app.promise.feature.study.timer.FocusTarget
+import kotlinx.coroutines.delay
+
+private data class ChapterActionTarget(
+    val chapterId: String,
+    val chapterTitle: String,
+)
 
 @Composable
 internal fun ExamDetailScreen(
@@ -75,185 +92,202 @@ internal fun ExamDetailScreen(
     }
     val linkedBook = state.bookById(exam.bookId)
 
-    Column(modifier = modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp)
-                .padding(horizontal = 8.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .align(Alignment.CenterStart)
-                    .semantics { contentDescription = "Back" }
-                    .clickable { onIntent(StudyIntent.ReturnToHub) },
-                contentAlignment = Alignment.Center,
-            ) {
-                PromiseMinimalIcon(icon = MinimalIcon.Back, size = 24.dp)
-            }
-            PromiseText(
-                text = exam.title,
-                style = type.title,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 56.dp),
-            )
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .align(Alignment.CenterEnd)
-                    .semantics { contentDescription = "Delete exam" }
-                    .clickable { onIntent(StudyIntent.DeleteExam(exam.id)) },
-                contentAlignment = Alignment.Center,
-            ) {
-                PromiseMinimalIcon(icon = MinimalIcon.Trash, tint = colors.textSecondary, size = 21.dp)
-            }
-        }
+    var confirmDeleteArmed by remember(exam.id) { mutableStateOf(false) }
+    var activeChapterAction by remember { mutableStateOf<ChapterActionTarget?>(null) }
 
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-        ) {
-            PromisePromoCard(contentPadding = PaddingValues(20.dp)) {
-                Column {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        PromiseStickerIcon(
-                            icon = if (readiness is ExamReadinessPulse.AwaitingScore) StickerIcon.Cap else StickerIcon.Flask,
-                            accentColor = if (readiness is ExamReadinessPulse.AwaitingScore) colors.violetIcon else colors.mint,
-                            size = 40.dp,
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
+    LaunchedEffect(confirmDeleteArmed) {
+        if (confirmDeleteArmed) {
+            delay(4_000L)
+            confirmDeleteArmed = false
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            PromiseTopBar(
+                title = exam.title,
+                onBack = { onIntent(StudyIntent.ReturnToHub) },
+                trailingSlot = {
+                    if (confirmDeleteArmed) {
+                        TactileLedgeBox(
+                            fillColor = colors.rose,
+                            ledgeColor = colors.rose.solidBlockLedge(),
+                            cornerRadius = 999.dp,
+                            ledgeHeight = PromiseLedge.compact,
+                            onClick = {
+                                confirmDeleteArmed = false
+                                onIntent(StudyIntent.DeleteExam(exam.id))
+                            },
+                            contentAlignment = Alignment.Center,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
                             PromiseText(
-                                text = "$completedStages / $totalStages stages",
-                                style = type.headline,
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            PromiseText(
-                                text = buildString {
-                                    linkedBook?.let { append("${it.title} · ") }
-                                    append(pulseSubtitle)
-                                },
-                                style = type.body,
-                                color = colors.textSecondary,
+                                text = "Delete?",
+                                style = type.meta,
+                                color = colors.inkNight,
+                                maxLines = 1,
                             )
                         }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(PromiseLayout.minTouch)
+                                .semantics { contentDescription = "Delete exam" }
+                                .clickable(role = Role.Button) { confirmDeleteArmed = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            PromiseMinimalIcon(icon = MinimalIcon.Trash, tint = colors.textSecondary, size = 21.dp)
+                        }
                     }
-                    Spacer(Modifier.height(14.dp))
-                    PromiseProgressBar(
-                        progress = masteryFraction,
-                        fillColor = pulseColor,
-                        trackColor = colors.violetDeepTrack,
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(24.dp))
-            PromiseText(
-                text = "Chapters · 3-Stage Mastery",
-                style = type.sectionLabel,
-                color = colors.textSecondary,
-                modifier = Modifier.padding(horizontal = 4.dp),
+                },
             )
-            Spacer(Modifier.height(12.dp))
 
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                chaptersProgress.forEach { chProg ->
-                    val chTitle = state.chapterById(chProg.chapterId)?.title ?: "Chapter"
-                    PromiseOutlinedCard(contentPadding = PaddingValues(16.dp)) {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp),
+            ) {
+                PromisePromoCard(contentPadding = PaddingValues(20.dp)) {
+                    Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            PromiseStickerIcon(
+                                icon = StickerIcon.Cap,
+                                accentColor = if (exam.isArchived) colors.mint else colors.violetIcon,
+                                size = 42.dp,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                PromiseText(
+                                    text = if (exam.isArchived) {
+                                        "Score ${exam.score ?: 0}/20 · $completedStages/$totalStages stages"
+                                    } else {
+                                        "$completedStages / $totalStages stages"
+                                    },
+                                    style = type.headline,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                PromiseText(
+                                    text = buildString {
+                                        linkedBook?.let { append("${it.title} · ") }
+                                        append(pulseSubtitle)
+                                    },
+                                    style = type.body,
+                                    color = colors.textSecondary,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        PromiseProgressBar(
+                            progress = masteryFraction,
+                            fillColor = pulseColor,
+                            trackColor = colors.inkNight,
+                            height = 10.dp,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(PromiseLayout.sectionGap))
+                PromiseText(
+                    text = "Chapters · 3-Stage Mastery",
+                    style = type.sectionLabel,
+                    color = colors.textSecondary,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+
+                // Clean 2-row chapter card (P0-7): Title + x/3 on top; 3 tactile 44dp stage pills below;
+                // tapping the title opens Focus / + Today actions without crowding 360dp layouts.
+                Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
+                    chaptersProgress.forEach { chProg ->
+                        val chTitle = state.chapterById(chProg.chapterId)?.title ?: "Chapter"
+                        PromiseOutlinedCard(contentPadding = PaddingValues(16.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(
+                                            if (!exam.isArchived) {
+                                                Modifier.clickable(role = Role.Button) {
+                                                    activeChapterAction = ChapterActionTarget(
+                                                        chapterId = chProg.chapterId,
+                                                        chapterTitle = chTitle,
+                                                    )
+                                                }
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
                                     PromiseText(
                                         text = chTitle,
                                         style = type.title,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
                                     )
                                     PromiseText(
-                                        text = "${chProg.completedStagesCount}/3 complete · +${XpEconomy.EXAM_STAGE_XP} XP / stage",
+                                        text = "${chProg.completedStagesCount}/3",
                                         style = type.meta,
-                                        color = colors.textSecondary,
+                                        color = if (chProg.completedStagesCount == 3) colors.mint else colors.textSecondary,
                                     )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     if (!exam.isArchived) {
-                                        PromiseSecondaryButton(
-                                            text = "+ Today",
-                                            onClick = {
-                                                onIntent(StudyIntent.OpenPushExamStage(exam.id, chProg.chapterId, chTitle))
-                                            },
-                                        )
-                                        PromiseSecondaryButton(
-                                            text = "Focus",
-                                            onClick = {
-                                                onIntent(
-                                                    StudyIntent.FocusOnTarget(
-                                                        FocusTarget(
-                                                            type = StudyTargetType.EXAM_CHAPTER,
-                                                            id = chProg.chapterId,
-                                                            label = "${exam.title} · $chTitle",
-                                                            defaultOutputTag = StudyOutputTag.PRACTICE,
-                                                        ),
-                                                    ),
-                                                )
-                                            },
+                                        PromiseMinimalIcon(
+                                            icon = MinimalIcon.ChevronRight,
+                                            tint = colors.textSecondary,
+                                            size = 18.dp,
                                         )
                                     }
                                 }
-                            }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                ExamStage.entries.forEach { stage ->
-                                    val done = chProg.isStageDone(stage)
-                                    val label = stage.name.lowercase().replaceFirstChar { it.uppercase() }
-                                    TactileLedgeBox(
-                                        fillColor = if (done) colors.violet else colors.slateRaised,
-                                        ledgeColor = if (done) colors.violetDeep else colors.slateLedge,
-                                        cornerRadius = 999.dp,
-                                        ledgeHeight = 3.5.dp,
-                                        enabled = !exam.isArchived,
-                                        onClick = {
-                                            if (!done && soundEnabled) {
-                                                soundPlayer.play(PromiseSoundCue.TASK_COMPLETE)
-                                            }
-                                            onIntent(StudyIntent.ToggleExamStage(exam.id, chProg.chapterId, stage))
-                                        },
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(40.dp),
-                                    ) {
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    ExamStage.entries.forEach { stage ->
+                                        val done = chProg.isStageDone(stage)
+                                        val label = stage.name.lowercase().replaceFirstChar { it.uppercase() }
+                                        TactileLedgeBox(
+                                            fillColor = if (done) colors.violet else colors.slateRaised,
+                                            ledgeColor = if (done) colors.violet.solidBlockLedge() else colors.slateLedge,
+                                            cornerRadius = 999.dp,
+                                            ledgeHeight = PromiseLedge.compact,
+                                            enabled = !exam.isArchived,
+                                            onClick = {
+                                                if (!done && soundEnabled) {
+                                                    soundPlayer.play(PromiseSoundCue.TASK_COMPLETE)
+                                                }
+                                                onIntent(StudyIntent.ToggleExamStage(exam.id, chProg.chapterId, stage))
+                                            },
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(44.dp),
                                         ) {
-                                            if (done) {
-                                                PromiseMinimalIcon(
-                                                    icon = MinimalIcon.Check,
-                                                    tint = colors.inkNight,
-                                                    size = 14.dp,
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                if (done) {
+                                                    PromiseMinimalIcon(
+                                                        icon = MinimalIcon.Check,
+                                                        tint = colors.inkNight,
+                                                        size = 14.dp,
+                                                    )
+                                                }
+                                                PromiseText(
+                                                    text = label,
+                                                    style = type.meta,
+                                                    color = if (done) colors.inkNight else colors.paper,
+                                                    maxLines = 1,
                                                 )
                                             }
-                                            PromiseText(
-                                                text = label,
-                                                style = type.meta,
-                                                color = if (done) colors.inkNight else colors.paper,
-                                            )
                                         }
                                     }
                                 }
@@ -261,32 +295,125 @@ internal fun ExamDetailScreen(
                         }
                     }
                 }
+
+                if (!exam.isArchived && chaptersProgress.isNotEmpty()) {
+                    Spacer(Modifier.height(14.dp))
+                    PromiseText(
+                        text = "Tap any chapter title to start Focus or push a stage to Today (+${XpEconomy.EXAM_STAGE_XP} XP)",
+                        style = type.meta,
+                        color = colors.textSecondary,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+
+                Spacer(Modifier.height(16.dp))
             }
-            Spacer(Modifier.height(16.dp))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = PromiseLayout.screenMargin, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                when {
+                    exam.isArchived -> {
+                        PromiseSecondaryButton(
+                            text = "Back to Study",
+                            onClick = { onIntent(StudyIntent.ReturnToHub) },
+                        )
+                    }
+
+                    readiness is ExamReadinessPulse.AwaitingScore -> {
+                        PromisePrimaryButton(
+                            text = "Log Final Score (1–20)",
+                            onClick = { onIntent(StudyIntent.OpenExamScoreLogger(exam.id)) },
+                        )
+                    }
+
+                    else -> {
+                        PromisePrimaryButton(
+                            text = "Start Study Focus",
+                            onClick = { onIntent(StudyIntent.OpenFocusTimer) },
+                            trailingIcon = { PromiseFlatBoltIcon(color = colors.xpBlue, size = 21.dp) },
+                        )
+                    }
+                }
+            }
         }
 
-        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
-            when {
-                exam.isArchived -> {
-                    PromisePrimaryButton(
-                        text = "Archived · Score ${exam.score ?: 0}/20",
-                        onClick = { onIntent(StudyIntent.ReturnToHub) },
-                    )
-                }
+        // Chapter quick-actions sheet (Focus Timer & + Today)
+        var lastAction by remember { mutableStateOf<ChapterActionTarget?>(null) }
+        val shownAction = activeChapterAction ?: lastAction
+        if (activeChapterAction != null) {
+            lastAction = activeChapterAction
+        }
 
-                readiness is ExamReadinessPulse.AwaitingScore -> {
-                    PromisePrimaryButton(
-                        text = "Log Final Score (1–20)",
-                        onClick = { onIntent(StudyIntent.OpenExamScoreLogger(exam.id)) },
-                    )
+        PromiseSheetModal(
+            visible = activeChapterAction != null,
+            onDismiss = { activeChapterAction = null },
+        ) {
+            shownAction?.let { target ->
+                PromiseSheetHeader(
+                    title = target.chapterTitle,
+                    onClose = { activeChapterAction = null },
+                )
+                PromiseText(
+                    text = "${exam.title} · +${XpEconomy.EXAM_STAGE_XP} XP per stage",
+                    style = type.body,
+                    color = colors.textSecondary,
+                )
+                Spacer(Modifier.height(16.dp))
+                PromiseOutlinedCard(
+                    onClick = {
+                        activeChapterAction = null
+                        onIntent(
+                            StudyIntent.FocusOnTarget(
+                                FocusTarget(
+                                    type = StudyTargetType.EXAM_CHAPTER,
+                                    id = target.chapterId,
+                                    label = "${exam.title} · ${target.chapterTitle}",
+                                    defaultOutputTag = StudyOutputTag.PRACTICE,
+                                ),
+                            ),
+                        )
+                    },
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        PromiseStickerIcon(icon = StickerIcon.Clock, accentColor = colors.xpBlue, size = 26.dp)
+                        PromiseText(
+                            text = "Start Focus on chapter",
+                            style = type.title,
+                            modifier = Modifier.weight(1f),
+                        )
+                        PromiseMinimalIcon(icon = MinimalIcon.ChevronRight, tint = colors.textSecondary, size = 20.dp)
+                    }
                 }
-
-                else -> {
-                    PromisePrimaryButton(
-                        text = "Start Study Focus",
-                        onClick = { onIntent(StudyIntent.OpenFocusTimer) },
-                        trailingIcon = { PromiseFlatBoltIcon(color = colors.xpBlue, size = 21.dp) },
-                    )
+                Spacer(Modifier.height(PromiseLayout.cardGap))
+                PromiseOutlinedCard(
+                    onClick = {
+                        activeChapterAction = null
+                        onIntent(StudyIntent.OpenPushExamStage(exam.id, target.chapterId, target.chapterTitle))
+                    },
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        PromiseMinimalIcon(icon = MinimalIcon.Plus, tint = colors.violet, size = 24.dp)
+                        PromiseText(
+                            text = "Push a stage to Today",
+                            style = type.title,
+                            modifier = Modifier.weight(1f),
+                        )
+                        PromiseMinimalIcon(icon = MinimalIcon.ChevronRight, tint = colors.textSecondary, size = 20.dp)
+                    }
                 }
             }
         }
@@ -311,48 +438,34 @@ internal fun ExamScoreLoggerScreen(
         selectedScore >= XpEconomy.EXAM_SCORE_MID_MIN -> "14–17 · Medium Bonus (+${XpEconomy.EXAM_SCORE_MID_XP} XP)"
         else -> "1–13 · Closure Bonus (+${XpEconomy.EXAM_SCORE_LOW_XP} XP)"
     }
-    val totalStages = examWithReadiness.chaptersProgress.size * 3
-    val doneStages = examWithReadiness.chaptersProgress.sumOf { it.completedStagesCount }
-    val progress = if (totalStages > 0) doneStages.toFloat() / totalStages.toFloat() else 1f
+    val tierColor = when {
+        selectedScore >= XpEconomy.EXAM_SCORE_HIGH_MIN -> colors.sun
+        selectedScore >= XpEconomy.EXAM_SCORE_MID_MIN -> colors.mintSoft
+        else -> colors.textSecondary
+    }
 
     Column(
         modifier = modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clickable { onIntent(StudyIntent.HandleBack) },
-                contentAlignment = Alignment.Center,
-            ) {
-                PromiseMinimalIcon(icon = MinimalIcon.Back, size = 24.dp)
-            }
-            PromiseProgressBar(
-                progress = progress.coerceAtLeast(0.15f),
-                fillColor = colors.violet,
-                height = 14.dp,
-                modifier = Modifier.weight(1f),
-            )
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clickable { onIntent(StudyIntent.ReturnToHub) },
-                contentAlignment = Alignment.Center,
-            ) {
-                PromiseMinimalIcon(icon = MinimalIcon.Close, size = 24.dp)
-            }
-        }
+        PromiseTopBar(
+            title = "Log Score",
+            onBack = { onIntent(StudyIntent.HandleBack) },
+            trailingSlot = {
+                Box(
+                    modifier = Modifier
+                        .size(PromiseLayout.minTouch)
+                        .semantics { contentDescription = "Close" }
+                        .clickable(role = Role.Button) { onIntent(StudyIntent.ReturnToHub) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PromiseMinimalIcon(icon = MinimalIcon.Close, size = 22.dp)
+                }
+            },
+        )
 
         Spacer(Modifier.height(22.dp))
-        PromiseStickerIcon(icon = StickerIcon.Book, accentColor = colors.mint, size = 54.dp)
+        PromiseStickerIcon(icon = StickerIcon.Cap, accentColor = colors.mint, size = 54.dp)
         Spacer(Modifier.height(14.dp))
         PromiseText(
             text = "How did ${examWithReadiness.exam.title} go?",
@@ -376,13 +489,14 @@ internal fun ExamScoreLoggerScreen(
         )
         Spacer(Modifier.weight(1f))
 
-        PromiseSecondaryButton(
+        PromiseText(
             text = tierText,
-            onClick = {},
+            style = type.meta,
+            color = tierColor,
         )
 
         Spacer(Modifier.height(18.dp))
-        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
+        Column(modifier = Modifier.padding(horizontal = PromiseLayout.screenMargin, vertical = 14.dp)) {
             PromisePrimaryButton(
                 text = "Save Score · $selectedScore",
                 onClick = { onIntent(StudyIntent.SubmitExamScore) },

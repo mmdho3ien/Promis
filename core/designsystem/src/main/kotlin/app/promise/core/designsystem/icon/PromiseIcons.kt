@@ -64,6 +64,7 @@ enum class MinimalIcon {
     Trash,
     Swap,
     Cloud,
+    Minus,
 }
 
 /**
@@ -338,6 +339,7 @@ fun PromiseMinimalIcon(
                     "C17.3 7.8 14.7 5.6 11.6 5.6C8.5 5.6 6.0 7.9 5.5 11.0" +
                     "C3.9 11.5 2.8 12.9 2.8 14.6C2.8 16.6 4.7 18.2 7.2 18.2Z",
             )
+            MinimalIcon.Minus -> parseAll("M5.5 12H18.5")
         }
     }
 

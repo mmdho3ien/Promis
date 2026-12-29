@@ -40,6 +40,7 @@ enum class StickerIcon {
     Clock,
     Droplet,
     Sun,
+    Moon,
     Cap,
 }
 
@@ -82,7 +83,10 @@ private data class StickerLayers(
     val rimPaths: List<Path>,
     val darkPaths: List<Path> = rimPaths,
     val corePaths: List<Path> = rimPaths,
+    val coreStrokePaths: List<Path> = emptyList(),
+    val coreStrokeWidth: Float = 0f,
     val detailPaths: List<Path> = emptyList(),
+    val detailStrokeWidth: Float = 2.2f,
 )
 
 private fun parseAll(vararg svgPaths: String): List<Path> =
@@ -97,32 +101,52 @@ fun PromiseStickerIcon(
 ) {
     val ink = PromiseTheme.colors.stickerChannel
     val parsed = remember(icon) { buildStickerGeometry(icon) }
+    val showFreezeSubBranches = size >= 24.dp
 
     Canvas(modifier = modifier.size(size)) {
         val factor = this.size.minDimension / 32f
         scale(scaleX = factor, scaleY = factor, pivot = Offset.Zero) {
             if (icon == StickerIcon.Freeze) {
-                drawFreezeSnowflake(parsed, accentColor, ink)
+                drawFreezeSnowflake(
+                    layers = parsed,
+                    accentColor = accentColor,
+                    ink = ink,
+                    includeSubBranches = showFreezeSubBranches,
+                )
             } else {
-                val rimStroke = Stroke(width = 6.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                val darkStroke = Stroke(width = 2.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                val detailStroke = Stroke(width = 2.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val rimStroke = Stroke(width = 7.0f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val darkStroke = Stroke(width = 3.0f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val detailStroke = Stroke(
+                    width = parsed.detailStrokeWidth,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                )
 
-                // Layer 1: 100% opaque accent vinyl rim
+                // Layer 1: 100% opaque accent vinyl rim (7.0u)
                 parsed.rimPaths.forEach { path ->
                     drawPath(path, color = accentColor, style = Fill)
                     drawPath(path, color = accentColor, style = rimStroke)
                 }
-                // Layer 2: Solid #070812 ink channel
+                // Layer 2: Solid #070812 ink channel (3.0u)
                 parsed.darkPaths.forEach { path ->
                     drawPath(path, color = ink, style = Fill)
                     drawPath(path, color = ink, style = darkStroke)
                 }
-                // Layer 3: 100% solid opaque accent core
+                // Layer 3: 100% solid opaque accent core (fills + thin stroked cores for Trophy/Sun)
                 parsed.corePaths.forEach { path ->
                     drawPath(path, color = accentColor, style = Fill)
                 }
-                // Layer 4: Crisp #070812 interior cutout details
+                if (parsed.coreStrokePaths.isNotEmpty() && parsed.coreStrokeWidth > 0f) {
+                    val coreStroke = Stroke(
+                        width = parsed.coreStrokeWidth,
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                    )
+                    parsed.coreStrokePaths.forEach { path ->
+                        drawPath(path, color = accentColor, style = coreStroke)
+                    }
+                }
+                // Layer 4: Crisp #070812 interior cutout details (2.2u default, 2.0u for Math)
                 parsed.detailPaths.forEach { path ->
                     drawPath(path, color = ink, style = detailStroke)
                 }
@@ -135,24 +159,29 @@ private fun DrawScope.drawFreezeSnowflake(
     layers: StickerLayers,
     accentColor: Color,
     ink: Color,
+    includeSubBranches: Boolean,
 ) {
-    val rimStroke = Stroke(width = 6.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-    val darkStroke = Stroke(width = 3.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-    val branchStroke = Stroke(width = 1.45f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-    val branches = layers.rimPaths[0]
+    val rimStroke = Stroke(width = 7.0f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val darkStroke = Stroke(width = 3.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val branchStroke = Stroke(width = 1.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val mainAxes = layers.rimPaths[0]
+    val subBranches = layers.rimPaths[1]
     val hex = layers.corePaths[0]
 
-    drawPath(branches, color = accentColor, style = rimStroke)
+    drawPath(mainAxes, color = accentColor, style = rimStroke)
+    if (includeSubBranches) drawPath(subBranches, color = accentColor, style = rimStroke)
     drawPath(hex, color = accentColor, style = Fill)
     drawPath(hex, color = accentColor, style = rimStroke)
 
-    drawPath(branches, color = ink, style = darkStroke)
+    drawPath(mainAxes, color = ink, style = darkStroke)
+    if (includeSubBranches) drawPath(subBranches, color = ink, style = darkStroke)
     drawPath(hex, color = ink, style = Fill)
     drawPath(hex, color = ink, style = darkStroke)
 
-    drawPath(branches, color = accentColor, style = branchStroke)
+    drawPath(mainAxes, color = accentColor, style = branchStroke)
+    if (includeSubBranches) drawPath(subBranches, color = accentColor, style = branchStroke)
     drawPath(hex, color = accentColor, style = Fill)
-    drawCircle(color = ink, radius = 1.45f, center = Offset(16f, 16f))
+    drawCircle(color = ink, radius = 1.5f, center = Offset(16f, 16f))
 }
 
 private fun buildStickerGeometry(icon: StickerIcon): StickerLayers = when (icon) {
@@ -184,14 +213,23 @@ private fun buildStickerGeometry(icon: StickerIcon): StickerLayers = when (icon)
 
     StickerIcon.Trophy -> {
         val cup = "M9.4 6.6H22.6V14.2C22.6 18.4 19.7 21.4 16 21.4C12.3 21.4 9.4 18.4 9.4 14.2Z"
-        val all = parseAll(cup, "M5.2 8.4V14.6M26.8 8.4V14.6M16 21.4V25.6M10.8 25.8H21.2")
-        StickerLayers(rimPaths = all, darkPaths = all, corePaths = parseAll(cup))
+        val handlesAndBase = "M5.2 8.4V14.6M26.8 8.4V14.6M16 21.4V25.6M10.8 25.8H21.2"
+        val all = parseAll(cup, handlesAndBase)
+        StickerLayers(
+            rimPaths = all,
+            darkPaths = all,
+            corePaths = parseAll(cup),
+            coreStrokePaths = parseAll(handlesAndBase),
+            coreStrokeWidth = 1.4f,
+        )
     }
 
     StickerIcon.Freeze -> StickerLayers(
         rimPaths = parseAll(
-            "M16 5.2V26.8M6.6 10.6L25.4 21.4M25.4 10.6L6.6 21.4" +
-                "M13.2 7.8L16 10.4L18.8 7.8M13.2 24.2L16 21.6L18.8 24.2" +
+            // Main 3 snowflake axes (always drawn)
+            "M16 5.2V26.8M6.6 10.6L25.4 21.4M25.4 10.6L6.6 21.4",
+            // 6 crystalline sub-branches (omitted below 24dp to preserve dark channel clarity)
+            "M13.2 7.8L16 10.4L18.8 7.8M13.2 24.2L16 21.6L18.8 24.2" +
                 "M8.0 14.2L11.2 13.2L10.4 9.8M24.0 17.8L20.8 18.8L21.6 22.2" +
                 "M21.6 9.8L20.8 13.2L24.0 14.2M10.4 22.2L11.2 18.8L8.0 17.8",
         ),
@@ -212,7 +250,8 @@ private fun buildStickerGeometry(icon: StickerIcon): StickerLayers = when (icon)
             "M11.4 7.2H20.6C23.0 7.2 24.8 9.0 24.8 11.4V20.6C24.8 23.0 23.0 24.8 20.6 24.8H11.4" +
                 "C9.0 24.8 7.2 23.0 7.2 20.6V11.4C7.2 9.0 9.0 7.2 11.4 7.2Z",
         ),
-        detailPaths = parseAll("M12 10.6V14.6M10 12.6H14M11.6 21L20.4 11.6M17.6 20.2H21.6"),
+        detailPaths = parseAll("M12.2 9.8V14.8M9.7 12.3H14.7M11.6 21.2L20.4 11.4M17.2 20.4H22.0"),
+        detailStrokeWidth = 2.0f,
     )
 
     StickerIcon.Flask -> StickerLayers(
@@ -261,12 +300,23 @@ private fun buildStickerGeometry(icon: StickerIcon): StickerLayers = when (icon)
         detailPaths = parseAll("M13.2 18.8C13.2 20.6 14.4 22 16.2 22"),
     )
 
-    StickerIcon.Sun -> StickerLayers(
-        rimPaths = parseAll(
-            "M16 9.8A6.2 6.2 0 1 0 16 22.2A6.2 6.2 0 1 0 16 9.8Z",
-            "M16 6.2V7.6M16 24.4V25.8M6.2 16H7.6M24.4 16H25.8M9.1 9.1L10.1 10.1M21.9 21.9L22.9 22.9M22.9 9.1L21.9 10.1M10.1 21.9L9.1 22.9",
-        ),
-        corePaths = parseAll("M16 9.8A6.2 6.2 0 1 0 16 22.2A6.2 6.2 0 1 0 16 9.8Z"),
+    StickerIcon.Sun -> {
+        val disk = "M16 9.8A6.2 6.2 0 1 0 16 22.2A6.2 6.2 0 1 0 16 9.8Z"
+        // 8 radial rays (2.4u each) with colored vinyl core
+        val rays = "M16 5.2V7.6M16 24.4V26.8M5.2 16H7.6M24.4 16H26.8" +
+            "M8.4 8.4L10.1 10.1M21.9 21.9L23.6 23.6M23.6 8.4L21.9 10.1M10.1 21.9L8.4 23.6"
+        val all = parseAll(disk, rays)
+        StickerLayers(
+            rimPaths = all,
+            darkPaths = all,
+            corePaths = parseAll(disk),
+            coreStrokePaths = parseAll(rays),
+            coreStrokeWidth = 1.3f,
+        )
+    }
+
+    StickerIcon.Moon -> StickerLayers(
+        rimPaths = parseAll("M23.4 20.2A9.2 9.2 0 1 1 14.0 7.0A10.5 10.5 0 0 0 23.4 20.2Z"),
     )
 
     StickerIcon.Cap -> StickerLayers(
@@ -324,11 +374,11 @@ fun PromiseMinimalIcon(
             MinimalIcon.Check -> parseAll("M5.5 12.5L10 17L18.5 7.5")
             MinimalIcon.Checklist -> parseAll(
                 "M7.9 4H16.1C18.0 4 19.5 5.5 19.5 7.4V16.6C19.5 18.5 18.0 20 16.1 20H7.9C6.0 20 4.5 18.5 4.5 16.6V7.4C4.5 5.5 6.0 4 7.9 4Z",
-                "M8.5 9.2H15.5M8.5 13.2H13M8.5 16.8L10 18.2L13 15.2",
+                "M8.2 12.2L10.8 14.8L15.8 9.4",
             )
             MinimalIcon.Trash -> parseAll(
-                "M4.5 7H19.5M9.2 4.5H14.8M7 7L7.8 18.2C7.9 19.4 8.9 20.2 10.1 20.2H13.9C15.1 20.2 16.1 19.4 16.2 18.2L17 7",
-                "M10.2 11.2V16.2M13.8 11.2V16.2",
+                "M9.4 3.4H14.6M4.5 7.4H19.5M7 7.4L7.8 18.4C7.9 19.5 8.9 20.4 10.1 20.4H13.9C15.1 20.4 16.1 19.5 16.2 18.4L17 7.4",
+                "M10.2 11.4V16.4M13.8 11.4V16.4",
             )
             MinimalIcon.Swap -> parseAll(
                 "M5.5 8.5H18.5M14.8 5L18.5 8.5L14.8 12",
@@ -343,10 +393,12 @@ fun PromiseMinimalIcon(
         }
     }
 
+    val compensatedStroke = (2.3f * 24f / size.value.coerceAtLeast(1f)).coerceIn(2.3f, 3.0f)
+
     Canvas(modifier = modifier.size(size)) {
         val factor = this.size.minDimension / 24f
         scale(scaleX = factor, scaleY = factor, pivot = Offset.Zero) {
-            val stroke = Stroke(width = 2.3f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val stroke = Stroke(width = compensatedStroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
             paths.forEach { drawPath(it, color = tint, style = stroke) }
         }
     }

@@ -5,9 +5,10 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,43 +16,62 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import app.promise.core.designsystem.component.PromiseChip
-import app.promise.core.designsystem.component.PromiseDestructiveButton
+import app.promise.core.designsystem.component.PromiseInfoRow
 import app.promise.core.designsystem.component.PromiseOutlinedCard
 import app.promise.core.designsystem.component.PromisePrimaryButton
-import app.promise.core.designsystem.component.PromiseProgressBar
-import app.promise.core.designsystem.component.PromisePromoCard
 import app.promise.core.designsystem.component.PromiseSecondaryButton
 import app.promise.core.designsystem.component.PromiseSegmentedPair
+import app.promise.core.designsystem.component.PromiseSheetHeader
+import app.promise.core.designsystem.component.PromiseSheetModal
 import app.promise.core.designsystem.component.PromiseText
+import app.promise.core.designsystem.component.PromiseTopBar
 import app.promise.core.designsystem.icon.MinimalIcon
 import app.promise.core.designsystem.icon.PromiseFlatBoltIcon
 import app.promise.core.designsystem.icon.PromiseMinimalIcon
 import app.promise.core.designsystem.icon.PromiseStickerIcon
 import app.promise.core.designsystem.icon.StickerIcon
-import app.promise.core.designsystem.theme.BricolageGrotesqueFamily
+import app.promise.core.designsystem.theme.PromiseLayout
 import app.promise.core.designsystem.theme.PromiseTheme
 import app.promise.core.domain.model.TimerMode
 import app.promise.core.domain.xp.XpEconomy
 import app.promise.feature.study.timer.FocusTimerPhase
 import app.promise.feature.study.timer.formatTimerSeconds
+import kotlin.math.roundToInt
 
 /**
  * Distraction-free Study Focus Timer (Pomodoro & Stopwatch) backed by StudyFocusTimerService.
- * Zero exit/lock penalty, zero mascot, zero Material.
+ * Features a 60-tick radial dial, hides the bottom navigation bar while open, and keeps
+ * below-minimum session warnings in a root sheet modal so small screens never overflow.
  */
 @Composable
 internal fun FocusTimerScreen(
@@ -90,226 +110,213 @@ internal fun FocusTimerScreen(
     val isIdle = timer.phase == FocusTimerPhase.IDLE
     val hasAnyTargets = state.books.isNotEmpty() || state.homeworks.isNotEmpty() || state.upcomingExams.isNotEmpty()
 
+    var lastWarnMinutes by remember { mutableStateOf<Int?>(null) }
+    val shownWarnMinutes = timer.belowMinimumWarningMinutes ?: lastWarnMinutes
+    SideEffect {
+        if (timer.belowMinimumWarningMinutes != null) {
+            lastWarnMinutes = timer.belowMinimumWarningMinutes
+        }
+    }
+
+    val statusSubtitle = when (timer.phase) {
+        FocusTimerPhase.IDLE -> if (timer.isBreakCompleted) {
+            "Break complete · Ready"
+        } else {
+            "+${XpEconomy.STUDY_XP_PER_MINUTE} XP/m · Min ${XpEconomy.STUDY_MIN_LOG_MINUTES}m"
+        }
+
+        FocusTimerPhase.RUNNING, FocusTimerPhase.PAUSED, FocusTimerPhase.AWAITING_LOG -> {
+            val prefix = if (timer.phase == FocusTimerPhase.PAUSED) "Paused · " else ""
+            if (completedMinutes >= XpEconomy.STUDY_MIN_LOG_MINUTES) {
+                "${prefix}+${estimatedXp} XP ready"
+            } else {
+                val left = XpEconomy.STUDY_MIN_LOG_MINUTES - completedMinutes
+                "${prefix}${left}m to unlock XP"
+            }
+        }
+
+        FocusTimerPhase.BREAK_RUNNING -> "Recharge"
+        FocusTimerPhase.BREAK_PAUSED -> "Break paused"
+    }
+
     Column(
         modifier = modifier.fillMaxSize(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // Header: Back minimizes cleanly keeping foreground service alive
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp)
-                .padding(horizontal = 8.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .align(Alignment.CenterStart)
-                    .semantics { contentDescription = "Back" }
-                    .clickable { onIntent(StudyIntent.ReturnToHub) },
-                contentAlignment = Alignment.Center,
-            ) {
-                PromiseMinimalIcon(icon = MinimalIcon.Back, size = 24.dp)
-            }
-
-            PromiseText(
-                text = if (timer.isInBreak) "Break" else "Focus Timer",
-                style = type.title,
-                modifier = Modifier.align(Alignment.Center),
-            )
-
-            if (isIdle && timer.mode == TimerMode.POMODORO) {
-                Box(modifier = Modifier.align(Alignment.CenterEnd)) {
+        PromiseTopBar(
+            title = if (timer.isInBreak) "Break" else "Focus Timer",
+            onBack = { onIntent(StudyIntent.ReturnToHub) },
+            trailingSlot = if (isIdle && timer.mode == TimerMode.POMODORO) {
+                {
                     PromiseChip(
                         label = "${timer.pomodoroWorkMinutes}/${timer.pomodoroBreakMinutes}m",
                         onClick = { onIntent(StudyIntent.OpenPomodoroSettings) },
-                        modifier = Modifier.semantics { contentDescription = "Timer settings" },
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .semantics { contentDescription = "Timer settings" },
                         leadingIcon = {
-                            PromiseStickerIcon(StickerIcon.Clock, colors.xpBlue, size = 20.dp)
+                            PromiseStickerIcon(StickerIcon.Clock, colors.xpBlue, size = 22.dp)
                         },
                     )
                 }
-            }
-        }
+            } else {
+                null
+            },
+        )
 
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .fillMaxWidth(),
         ) {
-            Spacer(Modifier.height(10.dp))
-
-            if (isIdle) {
-                PromiseSegmentedPair(
-                    leftLabel = "Pomodoro",
-                    rightLabel = "Stopwatch",
-                    isLeftSelected = timer.mode == TimerMode.POMODORO,
-                    onSelectLeft = { onIntent(StudyIntent.SelectTimerMode(TimerMode.POMODORO)) },
-                    onSelectRight = { onIntent(StudyIntent.SelectTimerMode(TimerMode.STOPWATCH)) },
-                )
-                Spacer(Modifier.height(16.dp))
+            val isCompactHeight = maxHeight < 520.dp
+            val dialSize = if (isCompactHeight) 208.dp else 248.dp
+            val timerStyle = if (isCompactHeight) {
+                type.timer.copy(fontSize = 52.sp, lineHeight = 56.sp)
+            } else {
+                type.timer
             }
 
-            // Linked Target Card (with 1-tap Quick-Create Book fallback when empty)
-            val target = timer.target
-            if (target == null && !hasAnyTargets) {
-                PromiseOutlinedCard(
-                    onClick = { onIntent(StudyIntent.OpenCreateBook(autoSelectForTimer = true)) },
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        PromiseStickerIcon(StickerIcon.Book, colors.mintSoft, size = 28.dp)
-                        Column(modifier = Modifier.weight(1f)) {
-                            PromiseText(text = "+ Quick-Create Book", style = type.title)
-                            PromiseText(
-                                text = "Link your first book to track XP sessions",
-                                style = type.body,
-                                color = colors.textSecondary,
-                            )
-                        }
-                        PromiseMinimalIcon(MinimalIcon.Plus, tint = colors.violet, size = 20.dp)
-                    }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = maxHeight)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = PromiseLayout.screenMargin),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Spacer(Modifier.height(10.dp))
+
+                if (isIdle) {
+                    PromiseSegmentedPair(
+                        leftLabel = "Pomodoro",
+                        rightLabel = "Stopwatch",
+                        isLeftSelected = timer.mode == TimerMode.POMODORO,
+                        onSelectLeft = { onIntent(StudyIntent.SelectTimerMode(TimerMode.POMODORO)) },
+                        onSelectRight = { onIntent(StudyIntent.SelectTimerMode(TimerMode.STOPWATCH)) },
+                    )
+                    Spacer(Modifier.height(14.dp))
                 }
-            } else {
-                PromiseOutlinedCard(
-                    onClick = if (isIdle) ({ onIntent(StudyIntent.OpenFocusTargetPicker) }) else null,
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+
+                // Linked Target Card (with 1-tap Quick-Create Book fallback when empty)
+                val target = timer.target
+                if (target == null && !hasAnyTargets) {
+                    PromiseOutlinedCard(
+                        onClick = { onIntent(StudyIntent.OpenCreateBook(autoSelectForTimer = true)) },
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
                     ) {
-                        PromiseStickerIcon(StickerIcon.Book, colors.mint, size = 28.dp)
-                        Column(modifier = Modifier.weight(1f)) {
-                            PromiseText(
-                                text = target?.label ?: "Select study target",
-                                style = type.title,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            PromiseText(
-                                text = if (isIdle) "Tap to link Book, Homework, or Exam Chapter"
-                                else "Screen lock & app switching never pause this timer",
-                                style = type.meta,
-                                color = colors.textSecondary,
-                                maxLines = 1,
-                            )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            PromiseStickerIcon(StickerIcon.Book, colors.mintSoft, size = 28.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                PromiseText(text = "+ Quick-Create Book", style = type.title)
+                                PromiseText(
+                                    text = "Link your first book to track XP sessions",
+                                    style = type.body,
+                                    color = colors.textSecondary,
+                                )
+                            }
+                            PromiseMinimalIcon(MinimalIcon.Plus, tint = colors.violet, size = 20.dp)
                         }
-                        if (isIdle) {
+                    }
+                } else if (isIdle) {
+                    PromiseOutlinedCard(
+                        onClick = { onIntent(StudyIntent.OpenFocusTargetPicker) },
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            PromiseStickerIcon(StickerIcon.Book, colors.mint, size = 28.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                PromiseText(
+                                    text = target?.label ?: "Select study target",
+                                    style = type.title,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                PromiseText(
+                                    text = "Tap to link Book, Homework, or Exam Chapter",
+                                    style = type.meta,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                             PromiseMinimalIcon(MinimalIcon.ChevronRight, tint = colors.textSecondary, size = 20.dp)
                         }
                     }
-                }
-            }
-
-            Spacer(Modifier.weight(1f))
-
-            // Huge centered digital readout
-            PromiseStickerIcon(
-                icon = if (timer.isInBreak) StickerIcon.Droplet else StickerIcon.Clock,
-                accentColor = if (timer.isInBreak) colors.mint else colors.xpBlue,
-                size = 44.dp,
-            )
-            Spacer(Modifier.height(16.dp))
-            PromiseText(
-                text = formatTimerSeconds(displayedSeconds),
-                style = type.display.copy(
-                    fontFamily = BricolageGrotesqueFamily,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 64.sp,
-                    lineHeight = 68.sp,
-                    letterSpacing = (-2).sp,
-                ),
-                color = when {
-                    timer.isPaused -> colors.textSecondary
-                    timer.isInBreak -> colors.mintSoft
-                    else -> colors.paper
-                },
-            )
-            Spacer(Modifier.height(10.dp))
-
-            val statusSubtitle = when (timer.phase) {
-                FocusTimerPhase.IDLE -> if (timer.isBreakCompleted) {
-                    "Break complete · Ready for next block"
                 } else {
-                    "+${XpEconomy.STUDY_XP_PER_MINUTE} XP / min · Min ${XpEconomy.STUDY_MIN_LOG_MINUTES} min to log"
-                }
-
-                FocusTimerPhase.RUNNING, FocusTimerPhase.PAUSED, FocusTimerPhase.AWAITING_LOG -> {
-                    val prefix = if (timer.phase == FocusTimerPhase.PAUSED) "Paused · " else ""
-                    if (completedMinutes >= XpEconomy.STUDY_MIN_LOG_MINUTES) {
-                        "${prefix}${completedMinutes}m logged · +$estimatedXp XP ready"
-                    } else {
-                        val left = XpEconomy.STUDY_MIN_LOG_MINUTES - completedMinutes
-                        "${prefix}${left}m left to unlock XP"
-                    }
-                }
-
-                FocusTimerPhase.BREAK_RUNNING -> "Recharge before your next focus session"
-                FocusTimerPhase.BREAK_PAUSED -> "Break paused"
-            }
-            PromiseText(
-                text = statusSubtitle,
-                style = type.body,
-                color = if (completedMinutes >= XpEconomy.STUDY_MIN_LOG_MINUTES && !timer.isInBreak) {
-                    colors.xpBlue
-                } else {
-                    colors.textSecondary
-                },
-            )
-
-            Spacer(Modifier.height(22.dp))
-            PromiseProgressBar(
-                progress = progress,
-                fillColor = if (timer.isInBreak) colors.mint else colors.xpBlue,
-                height = 10.dp,
-                modifier = Modifier.fillMaxWidth(0.86f),
-            )
-
-            val warnMin = timer.belowMinimumWarningMinutes
-            if (warnMin != null) {
-                Spacer(Modifier.height(20.dp))
-                PromisePromoCard(contentPadding = PaddingValues(16.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PromiseText(
-                            text = "Under ${XpEconomy.STUDY_MIN_LOG_MINUTES} minutes ($warnMin min)",
-                            style = type.title,
-                        )
-                        PromiseText(
-                            text = "Sessions shorter than ${XpEconomy.STUDY_MIN_LOG_MINUTES} min cannot earn XP.",
-                            style = type.body,
-                            color = colors.textSecondary,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            PromiseSecondaryButton(
-                                text = "Keep Focusing",
-                                onClick = { onIntent(StudyIntent.KeepFocusing) },
-                            )
-                            PromiseSecondaryButton(
-                                text = "Discard",
-                                onClick = { onIntent(StudyIntent.DiscardFocusSession) },
-                            )
+                    PromiseInfoRow(
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            PromiseStickerIcon(StickerIcon.Book, colors.mint, size = 28.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                PromiseText(
+                                    text = target?.label ?: "Free Focus",
+                                    style = type.title,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                PromiseText(
+                                    text = "Screen lock & app switching never pause this timer",
+                                    style = type.meta,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            Spacer(Modifier.weight(1f))
+                Spacer(Modifier.weight(1f, fill = true))
+                Spacer(Modifier.height(16.dp))
+
+                // Iconic 60-Tick Radial Focus Dial
+                FocusTimerTickDial(
+                    progress = progress,
+                    dialSize = dialSize,
+                    activeTickColor = if (timer.isInBreak) colors.mint else colors.xpBlue,
+                    inactiveTickColor = colors.slateRaised,
+                    timeText = formatTimerSeconds(displayedSeconds),
+                    timeStyle = timerStyle,
+                    timeColor = when {
+                        timer.isPaused -> colors.textSecondary
+                        timer.isInBreak -> colors.mintSoft
+                        else -> colors.paper
+                    },
+                    statusText = statusSubtitle,
+                    statusColor = if (completedMinutes >= XpEconomy.STUDY_MIN_LOG_MINUTES && !timer.isInBreak) {
+                        colors.xpBlue
+                    } else {
+                        colors.textSecondary
+                    },
+                )
+
+                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.weight(1f, fill = true))
+            }
         }
 
         // Bottom Controls
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .padding(horizontal = PromiseLayout.screenMargin, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             when (timer.phase) {
                 FocusTimerPhase.IDLE -> {
@@ -325,15 +332,10 @@ internal fun FocusTimerScreen(
                         text = "Pause",
                         onClick = { onIntent(StudyIntent.PauseFocusTimer) },
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        PromiseSecondaryButton(
-                            text = "Finish & Log",
-                            onClick = { onIntent(StudyIntent.FinishFocusTimer) },
-                        )
-                    }
+                    PromiseSecondaryButton(
+                        text = "Finish & Log",
+                        onClick = { onIntent(StudyIntent.FinishFocusTimer) },
+                    )
                 }
 
                 FocusTimerPhase.PAUSED -> {
@@ -368,7 +370,7 @@ internal fun FocusTimerScreen(
                         text = "Pause Break",
                         onClick = { onIntent(StudyIntent.PauseFocusTimer) },
                     )
-                    PromiseDestructiveButton(
+                    PromiseSecondaryButton(
                         text = "End Break",
                         onClick = { onIntent(StudyIntent.DiscardFocusSession) },
                     )
@@ -379,12 +381,117 @@ internal fun FocusTimerScreen(
                         text = "Resume Break",
                         onClick = { onIntent(StudyIntent.ResumeFocusTimer) },
                     )
-                    PromiseDestructiveButton(
+                    PromiseSecondaryButton(
                         text = "End Break",
                         onClick = { onIntent(StudyIntent.DiscardFocusSession) },
                     )
                 }
             }
+        }
+    }
+
+    // Below-minimum session warning rendered in root PromiseSheetModal so compact viewports never overflow
+    PromiseSheetModal(
+        visible = timer.belowMinimumWarningMinutes != null,
+        onDismiss = { onIntent(StudyIntent.KeepFocusing) },
+    ) {
+        val warnMin = shownWarnMinutes ?: 0
+        PromiseSheetHeader(
+            title = "Under ${XpEconomy.STUDY_MIN_LOG_MINUTES} minutes",
+            onClose = { onIntent(StudyIntent.KeepFocusing) },
+            leadingIcon = {
+                PromiseStickerIcon(
+                    icon = StickerIcon.Clock,
+                    accentColor = colors.xpBlue,
+                    size = 26.dp,
+                )
+            },
+        )
+        Spacer(Modifier.height(10.dp))
+        PromiseText(
+            text = "Only $warnMin min elapsed. Sessions shorter than ${XpEconomy.STUDY_MIN_LOG_MINUTES} min cannot earn XP.",
+            style = type.body,
+            color = colors.textSecondary,
+        )
+        Spacer(Modifier.height(20.dp))
+        PromisePrimaryButton(
+            text = "Keep Focusing",
+            onClick = { onIntent(StudyIntent.KeepFocusing) },
+        )
+        Spacer(Modifier.height(10.dp))
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center,
+        ) {
+            PromiseSecondaryButton(
+                text = "Discard Session",
+                onClick = { onIntent(StudyIntent.DiscardFocusSession) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun FocusTimerTickDial(
+    progress: Float,
+    dialSize: Dp,
+    activeTickColor: Color,
+    inactiveTickColor: Color,
+    timeText: String,
+    timeStyle: androidx.compose.ui.text.TextStyle,
+    timeColor: Color,
+    statusText: String,
+    statusColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val clamped = progress.coerceIn(0f, 1f)
+    val litTicks = (clamped * 60f).roundToInt().coerceIn(0, 60)
+
+    Box(
+        modifier = modifier
+            .size(dialSize)
+            .semantics {
+                progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f)
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val tickWidth = 3.dp.toPx()
+            val tickLength = 12.dp.toPx()
+            val corner = CornerRadius(tickWidth / 2f, tickWidth / 2f)
+            val topInset = 2.dp.toPx()
+            val topLeftX = (size.width - tickWidth) / 2f
+
+            for (i in 0 until 60) {
+                rotate(degrees = i * 6f, pivot = center) {
+                    drawRoundRect(
+                        color = if (i < litTicks) activeTickColor else inactiveTickColor,
+                        topLeft = Offset(topLeftX, topInset),
+                        size = Size(tickWidth, tickLength),
+                        cornerRadius = corner,
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier.padding(horizontal = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            PromiseText(
+                text = timeText,
+                style = timeStyle.copy(textAlign = TextAlign.Center),
+                color = timeColor,
+                maxLines = 1,
+            )
+            PromiseText(
+                text = statusText,
+                style = PromiseTheme.typography.meta.copy(textAlign = TextAlign.Center),
+                color = statusColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

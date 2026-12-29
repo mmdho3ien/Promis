@@ -243,7 +243,7 @@ private fun ProgressContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                PromiseStickerIcon(icon = StickerIcon.Bolt, accentColor = colors.xpBlue, size = 20.dp)
+                PromiseFlatBoltIcon(color = colors.xpBlue, size = 18.dp)
                 val xpLine = if (nextRank != null) {
                     "${formatNumber(rank.totalXp)} / ${formatNumber(nextRank.requiredXp)} XP to ${nextRank.displayName}"
                 } else {
@@ -277,9 +277,8 @@ private fun ProgressContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
-                        PromiseStickerIcon(
-                            icon = StickerIcon.Bolt,
-                            accentColor = colors.sun,
+                        PromiseFlatBoltIcon(
+                            color = colors.sun,
                             size = 18.dp,
                         )
                         PromiseText(
@@ -308,7 +307,7 @@ private fun ProgressContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    PromiseStickerIcon(icon = StickerIcon.Freeze, accentColor = colors.sky, size = 20.dp)
+                    PromiseStickerIcon(icon = StickerIcon.Freeze, accentColor = colors.sky, size = 22.dp)
                     PromiseText(
                         text = "${overview.streakState.mainFreezeWallet}/${StreakState.MAX_MAIN_FREEZES} Main Freezes",
                         style = type.meta,
@@ -319,7 +318,7 @@ private fun ProgressContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    PromiseStickerIcon(icon = StickerIcon.Freeze, accentColor = colors.mintSoft, size = 20.dp)
+                    PromiseStickerIcon(icon = StickerIcon.Freeze, accentColor = colors.mintSoft, size = 22.dp)
                     PromiseText(
                         text = "${overview.streakState.routineFreezeWallet}/${StreakState.MAX_ROUTINE_FREEZES} Routine",
                         style = type.meta,

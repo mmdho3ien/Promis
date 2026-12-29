@@ -318,7 +318,7 @@ private fun RoutineRowCard(
     val sticker = when (routine.bucket) {
         RoutineBucket.MORNING -> StickerIcon.Sun
         RoutineBucket.DAY -> StickerIcon.Droplet
-        RoutineBucket.NIGHT -> StickerIcon.Book
+        RoutineBucket.NIGHT -> StickerIcon.Moon
     }
     val stickerColor = when {
         done -> colors.mint
@@ -480,7 +480,7 @@ private fun EmptyRoutinesCard(onAddInBucket: (RoutineBucket) -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                PromiseStickerIcon(icon = StickerIcon.Book, accentColor = colors.violet, size = 28.dp)
+                PromiseStickerIcon(icon = StickerIcon.Moon, accentColor = colors.violet, size = 28.dp)
                 Column(modifier = Modifier.weight(1f)) {
                     PromiseText(text = "Night · Wind down & read", style = type.title, color = colors.textSecondary)
                     PromiseText(

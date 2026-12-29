@@ -116,6 +116,7 @@ fun PromiseAppShell(
         var selectedTab by rememberSaveable { mutableStateOf(NavTabIcon.TodayFlame) }
         var overlay by rememberSaveable { mutableStateOf(OverlayScreen.None) }
         var focusTimerTrigger by rememberSaveable { mutableIntStateOf(0) }
+        var isFocusTimerVisible by remember { mutableStateOf(false) }
         var lastBackPressMs by remember { mutableLongStateOf(0L) }
         var showExitHint by remember { mutableStateOf(false) }
 
@@ -272,6 +273,7 @@ fun PromiseAppShell(
 
                                                     NavTabIcon.StudyBook -> StudyRoute(
                                                         openFocusTimerRequestId = focusTimerTrigger,
+                                                        onFocusTimerVisibilityChanged = { isFocusTimerVisible = it },
                                                     )
 
                                                     NavTabIcon.ProjectsTarget -> ProjectsRoute()
@@ -281,10 +283,14 @@ fun PromiseAppShell(
                                         }
                                     }
 
-                                    PromiseBottomNav(
-                                        selectedTab = selectedTab,
-                                        onSelectTab = { selectedTab = it },
-                                    )
+                                    AnimatedVisibility(
+                                        visible = !(selectedTab == NavTabIcon.StudyBook && isFocusTimerVisible),
+                                    ) {
+                                        PromiseBottomNav(
+                                            selectedTab = selectedTab,
+                                            onSelectTab = { selectedTab = it },
+                                        )
+                                    }
                                 }
                             }
                         }

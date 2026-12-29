@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -63,10 +64,19 @@ private val HOMEWORK_DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPatter
 @Composable
 fun StudyRoute(
     openFocusTimerRequestId: Int = 0,
+    onFocusTimerVisibilityChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: StudyViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(state.subView) {
+        onFocusTimerVisibilityChanged(state.subView == StudySubView.FocusTimer)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { onFocusTimerVisibilityChanged(false) }
+    }
 
     LifecycleResumeEffect(Unit) {
         viewModel.onIntent(StudyIntent.RefreshDate)

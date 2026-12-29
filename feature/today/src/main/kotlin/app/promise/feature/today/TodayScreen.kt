@@ -567,7 +567,7 @@ private fun DailyRoutinesSection(
                 val icon = when (item.routine.bucket) {
                     RoutineBucket.MORNING -> StickerIcon.Sun
                     RoutineBucket.DAY -> StickerIcon.Droplet
-                    RoutineBucket.NIGHT -> StickerIcon.Book
+                    RoutineBucket.NIGHT -> StickerIcon.Moon
                 }
                 val iconColor = when {
                     item.isCompletedToday -> colors.mint

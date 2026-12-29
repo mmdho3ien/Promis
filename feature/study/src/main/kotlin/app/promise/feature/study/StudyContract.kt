@@ -49,18 +49,22 @@ sealed interface StudySubView {
 sealed interface StudyModal {
     data object None : StudyModal
 
+    data object BooksManager : StudyModal
+
     data class CreateBook(
         val title: String = "",
         val colorHex: Long = STUDY_BOOK_PALETTE.first(),
         val chapterCount: Int = 10,
         val validationError: String? = null,
         val autoSelectForTimer: Boolean = false,
+        val fromBooksManager: Boolean = false,
     ) : StudyModal
 
     data class BookDetail(
         val bookId: String,
         val editingChapterId: String? = null,
         val editingChapterTitle: String = "",
+        val fromBooksManager: Boolean = false,
     ) : StudyModal
 
     data class CreateHomework(
@@ -143,6 +147,7 @@ sealed interface StudyIntent {
     data object RefreshDate : StudyIntent
 
     // Books & Chapters
+    data object OpenBooksManager : StudyIntent
     data class OpenCreateBook(val autoSelectForTimer: Boolean = false) : StudyIntent
     data class UpdateBookDraftTitle(val value: String) : StudyIntent
     data class SelectBookDraftColor(val colorHex: Long) : StudyIntent

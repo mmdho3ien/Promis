@@ -416,19 +416,6 @@ private fun AddTaskSheetContent(
             },
         )
 
-        Spacer(Modifier.height(12.dp))
-        PromiseText(
-            text = if (isSignal) {
-                "+${XpEconomy.SIGNAL_TASK_XP} XP · High-leverage milestone · Long-press later to push to Today"
-            } else {
-                "+${XpEconomy.NOISE_TASK_XP} XP · Maintenance task · Long-press later to push to Today"
-            },
-            style = type.meta,
-            color = colors.textSecondary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-
         Spacer(Modifier.height(20.dp))
         PromisePrimaryButton(
             text = "Add Task",
@@ -448,16 +435,7 @@ private fun TaskActionsSheetContent(
     val type = PromiseTheme.typography
     val isSyncedToday = task.pushedToTodayDate == logicalDate
     val isSignal = task.kind == TaskKind.SIGNAL
-    val nextKindLabel = if (isSignal) {
-        "Noise (${XpEconomy.NOISE_TASK_XP} XP)"
-    } else {
-        "Signal (${XpEconomy.SIGNAL_TASK_XP} XP)"
-    }
-    val currentKindLabel = if (isSignal) {
-        "Signal (${XpEconomy.SIGNAL_TASK_XP} XP)"
-    } else {
-        "Noise (${XpEconomy.NOISE_TASK_XP} XP)"
-    }
+    val nextKindLabel = if (isSignal) "Noise" else "Signal"
 
     Column(modifier = Modifier.fillMaxWidth()) {
         PromiseSheetHeader(
@@ -481,14 +459,11 @@ private fun TaskActionsSheetContent(
                         tint = colors.paper,
                         size = 24.dp,
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        PromiseText(text = "Push to Today", style = type.title)
-                        PromiseText(
-                            text = "Sync as $currentKindLabel",
-                            style = type.body,
-                            color = colors.textSecondary,
-                        )
-                    }
+                    PromiseText(
+                        text = "Push to Today",
+                        style = type.title,
+                        modifier = Modifier.weight(1f),
+                    )
                     PromiseMinimalIcon(
                         icon = MinimalIcon.ChevronRight,
                         tint = colors.textSecondary,
@@ -511,14 +486,11 @@ private fun TaskActionsSheetContent(
                         tint = colors.mint,
                         size = 22.dp,
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        PromiseText(text = "Synced with Today", style = type.title)
-                        PromiseText(
-                            text = "Completion stays in sync both ways",
-                            style = type.body,
-                            color = colors.textSecondary,
-                        )
-                    }
+                    PromiseText(
+                        text = "Synced with Today",
+                        style = type.title,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -538,14 +510,11 @@ private fun TaskActionsSheetContent(
                     tint = colors.paper,
                     size = 24.dp,
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                    PromiseText(text = "Switch to $nextKindLabel", style = type.title)
-                    PromiseText(
-                        text = if (isSyncedToday) "Also updates your Today list" else "Reclassifies task XP value",
-                        style = type.body,
-                        color = colors.textSecondary,
-                    )
-                }
+                PromiseText(
+                    text = "Switch to $nextKindLabel",
+                    style = type.title,
+                    modifier = Modifier.weight(1f),
+                )
                 PromiseMinimalIcon(
                     icon = MinimalIcon.ChevronRight,
                     tint = colors.textSecondary,

@@ -18,7 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,7 +36,6 @@ import app.promise.core.designsystem.component.PromiseOutlinedCard
 import app.promise.core.designsystem.component.PromisePrimaryButton
 import app.promise.core.designsystem.component.PromiseSegmentedPair
 import app.promise.core.designsystem.component.PromiseSheetHeader
-import app.promise.core.designsystem.component.PromiseSheetModal
 import app.promise.core.designsystem.component.PromiseText
 import app.promise.core.designsystem.component.PromiseTextField
 import app.promise.core.designsystem.component.TactileLedgeBox
@@ -50,32 +48,7 @@ import app.promise.core.domain.model.RoutineMode
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun RoutinesModalHost(
-    modal: RoutinesModal,
-    onIntent: (RoutinesIntent) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var lastModal by remember { mutableStateOf<RoutinesModal>(RoutinesModal.None) }
-    val shown = if (modal != RoutinesModal.None) modal else lastModal
-    SideEffect {
-        if (modal != RoutinesModal.None) lastModal = modal
-    }
-
-    PromiseSheetModal(
-        visible = modal != RoutinesModal.None,
-        onDismiss = { onIntent(RoutinesIntent.DismissModal) },
-        modifier = modifier,
-    ) {
-        when (val active = shown) {
-            RoutinesModal.None -> Unit
-            is RoutinesModal.Editor -> RoutineEditorSheetContent(modal = active, onIntent = onIntent)
-            is RoutinesModal.Actions -> RoutineActionsSheetContent(item = active.item, onIntent = onIntent)
-        }
-    }
-}
-
-@Composable
-private fun ColumnScope.RoutineEditorSheetContent(
+internal fun ColumnScope.RoutineEditorSheetContent(
     modal: RoutinesModal.Editor,
     onIntent: (RoutinesIntent) -> Unit,
 ) {
@@ -226,7 +199,7 @@ private fun ColumnScope.RoutineEditorSheetContent(
 }
 
 @Composable
-private fun RoutineActionsSheetContent(
+internal fun RoutineActionsSheetContent(
     item: RoutineWithTodayLog,
     onIntent: (RoutinesIntent) -> Unit,
 ) {

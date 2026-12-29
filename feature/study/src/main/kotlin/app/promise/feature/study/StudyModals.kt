@@ -31,8 +31,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.promise.core.designsystem.component.PromiseBookTile
+import app.promise.core.designsystem.component.PromiseBottomScrollFade
 import app.promise.core.designsystem.component.PromiseCompletionRing
 import app.promise.core.designsystem.component.PromiseDestructiveButton
 import app.promise.core.designsystem.component.PromiseDrumWheelPicker
@@ -89,6 +93,10 @@ internal fun StudyModalHost(
     ) {
         when (val active = shown) {
             StudyModal.None -> Unit
+            StudyModal.BooksManager -> BooksManagerSheetContent(
+                books = state.books,
+                onIntent = onIntent,
+            )
             is StudyModal.CreateBook -> CreateBookSheetContent(modal = active, onIntent = onIntent)
             is StudyModal.BookDetail -> {
                 val book = state.bookById(active.bookId)
@@ -146,6 +154,83 @@ internal fun StudyModalHost(
 }
 
 @Composable
+private fun ColumnScope.BooksManagerSheetContent(
+    books: List<Book>,
+    onIntent: (StudyIntent) -> Unit,
+) {
+    val colors = PromiseTheme.colors
+    val scrollState = rememberScrollState()
+
+    PromiseSheetHeader(
+        title = if (books.isEmpty()) "Books" else "Books (${books.size})",
+        onClose = { onIntent(StudyIntent.DismissModal) },
+    )
+    Spacer(Modifier.height(14.dp))
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .weight(1f, fill = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(scrollState),
+            verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap),
+        ) {
+            if (books.isEmpty()) {
+                PromiseBookTile(
+                    title = "Add your first book",
+                    subtitle = "Auto-creates chapters",
+                    fillColor = colors.mintSoft,
+                    onClick = { onIntent(StudyIntent.OpenCreateBook(autoSelectForTimer = false)) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(88.dp),
+                )
+            } else {
+                books.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap),
+                    ) {
+                        pair.forEach { book ->
+                            PromiseBookTile(
+                                title = book.title,
+                                subtitle = "${book.chapterCount} ${if (book.chapterCount == 1) "chapter" else "chapters"}",
+                                fillColor = Color(book.colorHex),
+                                onClick = { onIntent(StudyIntent.OpenBookDetail(book.id)) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (pair.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+
+        PromiseBottomScrollFade(
+            visible = scrollState.canScrollForward,
+            fadeColor = colors.drawerPanel,
+            height = 36.dp,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
+    }
+
+    Spacer(Modifier.height(14.dp))
+    PromisePrimaryButton(
+        text = "Add Book",
+        onClick = { onIntent(StudyIntent.OpenCreateBook(autoSelectForTimer = false)) },
+        trailingIcon = {
+            PromiseMinimalIcon(icon = MinimalIcon.Plus, tint = colors.inkNight, size = 20.dp)
+        },
+    )
+}
+
+@Composable
 private fun ColumnScope.CreateBookSheetContent(
     modal: StudyModal.CreateBook,
     onIntent: (StudyIntent) -> Unit,
@@ -157,6 +242,22 @@ private fun ColumnScope.CreateBookSheetContent(
     PromiseSheetHeader(
         title = if (modal.autoSelectForTimer) "Quick-Create Book" else "New Book",
         onClose = { onIntent(StudyIntent.DismissModal) },
+        leadingIcon = if (modal.fromBooksManager) {
+            {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .semantics { contentDescription = "Back to books" }
+                        .clickable(role = Role.Button) { onIntent(StudyIntent.OpenBooksManager) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PromiseMinimalIcon(icon = MinimalIcon.Back, tint = colors.paper, size = 21.dp)
+                }
+            }
+        } else {
+            null
+        },
     )
 
     Column(
@@ -273,76 +374,107 @@ private fun ColumnScope.BookDetailSheetContent(
         }
     }
 
+    val scrollState = rememberScrollState()
+
     PromiseSheetHeader(
         title = book.title,
         onClose = { onIntent(StudyIntent.DismissModal) },
+        leadingIcon = if (modal.fromBooksManager) {
+            {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .semantics { contentDescription = "Back to books" }
+                        .clickable(role = Role.Button) { onIntent(StudyIntent.OpenBooksManager) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PromiseMinimalIcon(icon = MinimalIcon.Back, tint = colors.paper, size = 21.dp)
+                }
+            }
+        } else {
+            null
+        },
     )
     PromiseText(
-        text = "${chapters.size} ${if (chapters.size == 1) "chapter" else "chapters"} · Tap a chapter to rename",
+        text = "${chapters.size} ${if (chapters.size == 1) "chapter" else "chapters"}",
         style = type.body,
         color = colors.textSecondary,
     )
     Spacer(Modifier.height(14.dp))
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .weight(1f, fill = false)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .weight(1f, fill = false),
     ) {
-        chapters.forEach { chapter ->
-            val isEditing = modal.editingChapterId == chapter.id
-            if (isEditing) {
-                PromiseOutlinedCard(contentPadding = PaddingValues(14.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PromiseTextField(
-                            value = modal.editingChapterTitle,
-                            onValueChange = { onIntent(StudyIntent.UpdateChapterDraftTitle(it)) },
-                            placeholder = "Chapter title",
-                            onImeAction = { onIntent(StudyIntent.SubmitRenameChapter) },
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PromiseSecondaryButton(
-                                text = "Save",
-                                onClick = { onIntent(StudyIntent.SubmitRenameChapter) },
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(scrollState),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            chapters.forEach { chapter ->
+                val isEditing = modal.editingChapterId == chapter.id
+                if (isEditing) {
+                    PromiseOutlinedCard(contentPadding = PaddingValues(14.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            PromiseTextField(
+                                value = modal.editingChapterTitle,
+                                onValueChange = { onIntent(StudyIntent.UpdateChapterDraftTitle(it)) },
+                                placeholder = "Chapter title",
+                                onImeAction = { onIntent(StudyIntent.SubmitRenameChapter) },
                             )
-                            PromiseSecondaryButton(
-                                text = "Cancel",
-                                onClick = { onIntent(StudyIntent.CancelEditChapter) },
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                PromiseSecondaryButton(
+                                    text = "Save",
+                                    onClick = { onIntent(StudyIntent.SubmitRenameChapter) },
+                                )
+                                PromiseSecondaryButton(
+                                    text = "Cancel",
+                                    onClick = { onIntent(StudyIntent.CancelEditChapter) },
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    PromiseInfoRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .heightIn(min = 56.dp)
+                            .clickable(role = Role.Button) { onIntent(StudyIntent.StartEditChapter(chapter)) },
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            PromiseText(
+                                text = chapter.index.toString(),
+                                style = type.stat,
+                                color = colors.textSecondary,
                             )
+                            PromiseText(
+                                text = chapter.title,
+                                style = type.title,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            PromiseMinimalIcon(icon = MinimalIcon.Pencil, tint = colors.textSecondary, size = 18.dp)
                         }
                     }
                 }
-            } else {
-                PromiseInfoRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    modifier = Modifier
-                        .heightIn(min = 56.dp)
-                        .clickable(role = Role.Button) { onIntent(StudyIntent.StartEditChapter(chapter)) },
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        PromiseText(
-                            text = chapter.index.toString(),
-                            style = type.stat,
-                            color = colors.textSecondary,
-                        )
-                        PromiseText(
-                            text = chapter.title,
-                            style = type.title,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        PromiseMinimalIcon(icon = MinimalIcon.Pencil, tint = colors.textSecondary, size = 18.dp)
-                    }
-                }
             }
+            Spacer(Modifier.height(8.dp))
         }
+
+        PromiseBottomScrollFade(
+            visible = scrollState.canScrollForward,
+            fadeColor = colors.drawerPanel,
+            height = 36.dp,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
     }
 
     Spacer(Modifier.height(16.dp))
@@ -394,11 +526,6 @@ private fun ColumnScope.CreateHomeworkSheetContent(
     )
 
     PromiseSheetHeader(title = "New Homework", onClose = { onIntent(StudyIntent.DismissModal) })
-    PromiseText(
-        text = "Flat +${XpEconomy.HOMEWORK_XP} XP when completed",
-        style = type.body,
-        color = colors.textSecondary,
-    )
 
     Column(
         modifier = Modifier
@@ -629,15 +756,6 @@ private fun ColumnScope.CreateExamSheetContent(
         title = if (step == 1) "New Exam · 1/2" else "New Exam · 2/2",
         onClose = { onIntent(StudyIntent.DismissModal) },
     )
-    PromiseText(
-        text = if (step == 1) {
-            "Pick book & chapters (+${XpEconomy.EXAM_STAGE_XP} XP per stage)"
-        } else {
-            "Name your exam and pick the exam date"
-        },
-        style = type.body,
-        color = colors.textSecondary,
-    )
 
     if (step == 1) {
         Spacer(Modifier.height(14.dp))
@@ -794,7 +912,7 @@ private fun PushExamStageSheetContent(
     PromiseText(text = modal.chapterTitle, style = type.body, color = colors.textSecondary)
     Spacer(Modifier.height(14.dp))
 
-    PromiseText(text = "Stage (+${XpEconomy.EXAM_STAGE_XP} XP)", style = type.sectionLabel, color = colors.textSecondary)
+    PromiseText(text = "Stage", style = type.sectionLabel, color = colors.textSecondary)
     Spacer(Modifier.height(6.dp))
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -839,97 +957,109 @@ private fun ColumnScope.FocusTargetPickerSheetContent(
 ) {
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
+    val scrollState = rememberScrollState()
     val currentId = state.timerState.target?.id
     val pendingHomeworks = state.homeworks.filter { !it.isCompleted }
 
-    PromiseSheetHeader(title = "Choose study target", onClose = { onIntent(StudyIntent.DismissModal) })
-    PromiseText(
-        text = "Every session links to a Book, Homework, or Exam Chapter",
-        style = type.body,
-        color = colors.textSecondary,
-    )
-    Spacer(Modifier.height(14.dp))
+    PromiseSheetHeader(title = "Study Target", onClose = { onIntent(StudyIntent.DismissModal) })
+    Spacer(Modifier.height(12.dp))
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .weight(1f, fill = false)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .weight(1f, fill = false),
     ) {
-        if (state.books.isNotEmpty()) {
-            PromiseText(text = "Books", style = type.sectionLabel, color = colors.textSecondary)
-            state.books.forEach { book ->
-                TargetOptionCard(
-                    icon = StickerIcon.Book,
-                    iconColor = Color(book.colorHex),
-                    title = book.title,
-                    subtitle = "${book.chapterCount} chapters",
-                    selected = currentId == book.id,
-                    onClick = {
-                        onIntent(
-                            StudyIntent.SelectFocusTarget(
-                                FocusTarget(StudyTargetType.BOOK, book.id, book.title, StudyOutputTag.READING),
-                            ),
-                        )
-                    },
-                )
-            }
-        }
-
-        if (pendingHomeworks.isNotEmpty()) {
-            PromiseText(text = "Homework", style = type.sectionLabel, color = colors.textSecondary)
-            pendingHomeworks.forEach { hw ->
-                TargetOptionCard(
-                    icon = StickerIcon.Doc,
-                    iconColor = colors.bubblegum,
-                    title = hw.title,
-                    subtitle = hw.subjectName,
-                    selected = currentId == hw.id,
-                    onClick = {
-                        onIntent(
-                            StudyIntent.SelectFocusTarget(
-                                FocusTarget(StudyTargetType.HOMEWORK, hw.id, hw.title, StudyOutputTag.HOMEWORK),
-                            ),
-                        )
-                    },
-                )
-            }
-        }
-
-        if (state.upcomingExams.isNotEmpty()) {
-            PromiseText(text = "Exam Chapters", style = type.sectionLabel, color = colors.textSecondary)
-            state.upcomingExams.forEach { examItem ->
-                examItem.chaptersProgress.forEach { chProg ->
-                    val chTitle = state.chapterById(chProg.chapterId)?.title ?: "Chapter"
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(scrollState),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (state.books.isNotEmpty()) {
+                PromiseText(text = "Books", style = type.sectionLabel, color = colors.textSecondary)
+                state.books.forEach { book ->
                     TargetOptionCard(
-                        icon = StickerIcon.Cap,
-                        iconColor = colors.mint,
-                        title = chTitle,
-                        subtitle = "${examItem.exam.title} · ${chProg.completedStagesCount}/3 stages",
-                        selected = currentId == chProg.chapterId,
+                        icon = StickerIcon.Book,
+                        iconColor = Color(book.colorHex),
+                        title = book.title,
+                        subtitle = "${book.chapterCount} chapters",
+                        selected = currentId == book.id,
                         onClick = {
                             onIntent(
                                 StudyIntent.SelectFocusTarget(
-                                    FocusTarget(
-                                        type = StudyTargetType.EXAM_CHAPTER,
-                                        id = chProg.chapterId,
-                                        label = "${examItem.exam.title} · $chTitle",
-                                        defaultOutputTag = StudyOutputTag.PRACTICE,
-                                    ),
+                                    FocusTarget(StudyTargetType.BOOK, book.id, book.title, StudyOutputTag.READING),
                                 ),
                             )
                         },
                     )
                 }
             }
+
+            if (pendingHomeworks.isNotEmpty()) {
+                PromiseText(text = "Homework", style = type.sectionLabel, color = colors.textSecondary)
+                pendingHomeworks.forEach { hw ->
+                    TargetOptionCard(
+                        icon = StickerIcon.Doc,
+                        iconColor = colors.bubblegum,
+                        title = hw.title,
+                        subtitle = hw.subjectName,
+                        selected = currentId == hw.id,
+                        onClick = {
+                            onIntent(
+                                StudyIntent.SelectFocusTarget(
+                                    FocusTarget(StudyTargetType.HOMEWORK, hw.id, hw.title, StudyOutputTag.HOMEWORK),
+                                ),
+                            )
+                        },
+                    )
+                }
+            }
+
+            if (state.upcomingExams.isNotEmpty()) {
+                PromiseText(text = "Exam Chapters", style = type.sectionLabel, color = colors.textSecondary)
+                state.upcomingExams.forEach { examItem ->
+                    examItem.chaptersProgress.forEach { chProg ->
+                        val chTitle = state.chapterById(chProg.chapterId)?.title ?: "Chapter"
+                        TargetOptionCard(
+                            icon = StickerIcon.Cap,
+                            iconColor = colors.mint,
+                            title = chTitle,
+                            subtitle = "${examItem.exam.title} · ${chProg.completedStagesCount}/3 stages",
+                            selected = currentId == chProg.chapterId,
+                            onClick = {
+                                onIntent(
+                                    StudyIntent.SelectFocusTarget(
+                                        FocusTarget(
+                                            type = StudyTargetType.EXAM_CHAPTER,
+                                            id = chProg.chapterId,
+                                            label = "${examItem.exam.title} · $chTitle",
+                                            defaultOutputTag = StudyOutputTag.PRACTICE,
+                                        ),
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
         }
+
+        PromiseBottomScrollFade(
+            visible = scrollState.canScrollForward,
+            fadeColor = colors.drawerPanel,
+            height = 36.dp,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
     }
 
     Spacer(Modifier.height(14.dp))
     PromisePrimaryButton(
-        text = "+ Quick-Create Book",
+        text = "Quick-Create Book",
         onClick = { onIntent(StudyIntent.OpenCreateBook(autoSelectForTimer = true)) },
+        trailingIcon = {
+            PromiseMinimalIcon(icon = MinimalIcon.Plus, tint = colors.inkNight, size = 20.dp)
+        },
     )
 }
 

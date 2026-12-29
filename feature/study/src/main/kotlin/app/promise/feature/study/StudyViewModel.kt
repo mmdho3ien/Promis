@@ -193,8 +193,17 @@ class StudyViewModel @Inject constructor(
             }
 
             // Books & Chapters
+            StudyIntent.OpenBooksManager -> localState.update {
+                it.copy(subView = StudySubView.Hub, activeModal = StudyModal.BooksManager)
+            }
             is StudyIntent.OpenCreateBook -> localState.update {
-                it.copy(activeModal = StudyModal.CreateBook(autoSelectForTimer = intent.autoSelectForTimer))
+                val returnToManager = it.activeModal == StudyModal.BooksManager && !intent.autoSelectForTimer
+                it.copy(
+                    activeModal = StudyModal.CreateBook(
+                        autoSelectForTimer = intent.autoSelectForTimer,
+                        fromBooksManager = returnToManager,
+                    ),
+                )
             }
             is StudyIntent.UpdateBookDraftTitle -> updateModal<StudyModal.CreateBook> {
                 it.copy(title = intent.value, validationError = null)
@@ -207,7 +216,12 @@ class StudyViewModel @Inject constructor(
             }
             StudyIntent.SubmitCreateBook -> submitCreateBook()
             is StudyIntent.OpenBookDetail -> localState.update {
-                it.copy(activeModal = StudyModal.BookDetail(bookId = intent.bookId))
+                it.copy(
+                    activeModal = StudyModal.BookDetail(
+                        bookId = intent.bookId,
+                        fromBooksManager = it.activeModal == StudyModal.BooksManager,
+                    ),
+                )
             }
             is StudyIntent.StartEditChapter -> updateModal<StudyModal.BookDetail> {
                 it.copy(editingChapterId = intent.chapter.id, editingChapterTitle = intent.chapter.title)
@@ -384,8 +398,15 @@ class StudyViewModel @Inject constructor(
 
     private fun handleBack() {
         localState.update { state ->
+            val modal = state.activeModal
             when {
-                state.activeModal != StudyModal.None -> state.copy(activeModal = StudyModal.None)
+                modal is StudyModal.CreateBook && modal.fromBooksManager -> {
+                    state.copy(activeModal = StudyModal.BooksManager)
+                }
+                modal is StudyModal.BookDetail && modal.fromBooksManager -> {
+                    state.copy(activeModal = StudyModal.BooksManager)
+                }
+                modal != StudyModal.None -> state.copy(activeModal = StudyModal.None)
                 state.subView is StudySubView.ExamScoreLogger -> {
                     state.copy(subView = StudySubView.ExamDetail(state.subView.examId))
                 }
@@ -418,7 +439,11 @@ class StudyViewModel @Inject constructor(
                     ),
                 )
             }
-            localState.update { it.copy(activeModal = StudyModal.None) }
+            localState.update {
+                it.copy(
+                    activeModal = if (modal.fromBooksManager) StudyModal.BooksManager else StudyModal.None,
+                )
+            }
             emitToast("Created ${book.title} (${book.chapterCount} ch)", StudyToastTone.INFO)
         }
     }
@@ -437,10 +462,15 @@ class StudyViewModel @Inject constructor(
     }
 
     private fun deleteBook(bookId: String) {
+        val returnToManager = (localState.value.activeModal as? StudyModal.BookDetail)?.fromBooksManager == true
         viewModelScope.launch {
             studyRepository.deleteBook(bookId)
             timerController.clearTargetIfMatches(bookId)
-            localState.update { it.copy(activeModal = StudyModal.None) }
+            localState.update {
+                it.copy(
+                    activeModal = if (returnToManager) StudyModal.BooksManager else StudyModal.None,
+                )
+            }
             emitToast("Book deleted", StudyToastTone.INFO)
         }
     }

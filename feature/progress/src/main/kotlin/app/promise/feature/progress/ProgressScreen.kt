@@ -38,10 +38,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.promise.core.data.repository.ProgressOverview
+import app.promise.core.designsystem.component.PromiseBottomScrollFade
 import app.promise.core.designsystem.component.PromiseFeedbackPill
 import app.promise.core.designsystem.component.PromiseInfoRow
 import app.promise.core.designsystem.component.PromiseOutlinedCard
@@ -93,6 +95,7 @@ fun achievementVisualFor(
 
 @Composable
 fun ProgressRoute(
+    profileName: String = "Promise",
     modifier: Modifier = Modifier,
     viewModel: ProgressViewModel = hiltViewModel(),
 ) {
@@ -116,6 +119,7 @@ fun ProgressRoute(
 
     ProgressScreen(
         state = state,
+        profileName = profileName,
         onIntent = viewModel::onIntent,
         modifier = modifier,
     )
@@ -126,6 +130,7 @@ fun ProgressScreen(
     state: ProgressUiState,
     onIntent: (ProgressIntent) -> Unit,
     modifier: Modifier = Modifier,
+    profileName: String = "Promise",
 ) {
     val colors = PromiseTheme.colors
 
@@ -136,6 +141,7 @@ fun ProgressScreen(
         } else {
             ProgressContent(
                 overview = overview,
+                profileName = profileName,
                 boosterLabel = state.activeBoosterRemainingLabel,
                 unlockedLevelsCount = state.totalAchievementLevelsUnlocked,
                 onIntent = onIntent,
@@ -177,320 +183,382 @@ fun ProgressScreen(
 @Composable
 private fun ProgressContent(
     overview: ProgressOverview,
+    profileName: String,
     boosterLabel: String?,
     unlockedLevelsCount: Int,
     onIntent: (ProgressIntent) -> Unit,
 ) {
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
+    val scrollState = rememberScrollState()
     val rank = overview.rankProgress
     val currentLevel = rank.currentRank.level
     val nextRank = rank.nextRank
     val crestPalette = rankCrestPaletteForLevel(currentLevel)
     val cycle = overview.weeklyQuestCycle
+    val completedQuestsCount = cycle?.allQuests?.count { it.isCompleted } ?: 0
     val canRerollAny = cycle != null && !cycle.rerollUsed && cycle.allQuests.any { !it.isCompleted }
     var isRerollMode by remember(cycle?.weekAnchorSaturday, cycle?.rerollUsed) { mutableStateOf(false) }
+    val initial = profileName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "P"
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = PromiseLayout.screenMargin, vertical = 14.dp),
-    ) {
-        // 1. Centered Rank Hero: 128dp crest above title, real 40dp prev/next neighbor crests
+    Box(modifier = Modifier.fillMaxSize()) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(horizontal = PromiseLayout.screenMargin, vertical = 18.dp),
         ) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(24.dp))
-                    .semantics { contentDescription = "Open rank ladder" }
-                    .clickable(role = Role.Button) { onIntent(ProgressIntent.OpenRankLadder) }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            // 1. Centered Profile & Name
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (currentLevel > 1) {
-                    PromiseRankCrest(
-                        rankLevel = currentLevel - 1,
-                        size = 40.dp,
-                    )
-                } else {
-                    Spacer(Modifier.width(40.dp))
-                }
-                PromiseRankCrest(
-                    rankLevel = currentLevel,
-                    size = 128.dp,
-                )
-                if (currentLevel < 10) {
-                    PromiseRankCrest(
-                        rankLevel = currentLevel + 1,
-                        size = 40.dp,
-                    )
-                } else {
-                    Spacer(Modifier.width(40.dp))
-                }
-            }
-
-            Spacer(Modifier.height(14.dp))
-            PromiseText(
-                text = "Rank $currentLevel · ${rank.currentRank.displayName}",
-                style = type.display.copy(textAlign = TextAlign.Center),
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                PromiseFlatBoltIcon(color = colors.xpBlue, size = 18.dp)
-                val xpLine = if (nextRank != null) {
-                    "${formatNumber(rank.totalXp)} / ${formatNumber(nextRank.requiredXp)} XP to ${nextRank.displayName}"
-                } else {
-                    "${formatNumber(rank.totalXp)} XP · Max Rank"
-                }
-                PromiseText(
-                    text = xpLine,
-                    style = type.meta,
-                    color = colors.textSecondary,
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            PromiseProgressBar(
-                progress = rank.progressFraction,
-                fillColor = crestPalette.accent,
-                height = 6.dp,
-                modifier = Modifier.fillMaxWidth(0.62f),
-            )
-
-            if (boosterLabel != null) {
-                Spacer(Modifier.height(12.dp))
-                TactileLedgeBox(
-                    fillColor = colors.slateRaised,
-                    ledgeColor = colors.slateLedge,
-                    cornerRadius = 999.dp,
-                    ledgeHeight = PromiseLedge.compact,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
+                Box(
+                    modifier = Modifier
+                        .size(74.dp)
+                        .clip(CircleShape)
+                        .background(colors.violetDeep)
+                        .border(width = 2.dp, color = colors.violet, shape = CircleShape),
                     contentAlignment = Alignment.Center,
+                ) {
+                    PromiseText(
+                        text = initial,
+                        style = type.display.copy(fontSize = 30.sp),
+                        color = colors.paper,
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                PromiseText(
+                    text = profileName,
+                    style = type.display.copy(textAlign = TextAlign.Center),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        PromiseFlatBoltIcon(
-                            color = colors.sun,
+                        PromiseFlatBoltIcon(color = colors.xpBlue, size = 16.dp)
+                        PromiseText(
+                            text = "${formatNumber(rank.totalXp)} XP",
+                            style = type.meta,
+                            color = colors.textSecondary,
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        PromiseStickerIcon(
+                            icon = StickerIcon.Flame,
+                            accentColor = colors.streakOrange,
                             size = 18.dp,
                         )
                         PromiseText(
-                            text = boosterLabel,
+                            text = "${overview.streakState.currentMainStreak}d streak",
                             style = type.meta,
-                            color = colors.paper,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .heightIn(min = PromiseLayout.minTouch)
-                    .clip(RoundedCornerShape(16.dp))
-                    .semantics { contentDescription = "View freeze wallets info" }
-                    .clickable(role = Role.Button) { onIntent(ProgressIntent.OpenFreezeInfo) }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    PromiseStickerIcon(icon = StickerIcon.Freeze, accentColor = colors.sky, size = 22.dp)
-                    PromiseText(
-                        text = "${overview.streakState.mainFreezeWallet}/${StreakState.MAX_MAIN_FREEZES} Main Freezes",
-                        style = type.meta,
-                        color = colors.textSecondary,
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    PromiseStickerIcon(icon = StickerIcon.Freeze, accentColor = colors.mintSoft, size = 22.dp)
-                    PromiseText(
-                        text = "${overview.streakState.routineFreezeWallet}/${StreakState.MAX_ROUTINE_FREEZES} Routine",
-                        style = type.meta,
-                        color = colors.textSecondary,
-                    )
-                }
-            }
-        }
-
-        // 2. Weekly Reward Chest Banner (unlocked or claimed)
-        if (cycle != null && cycle.isChestUnlocked) {
-            Spacer(Modifier.height(22.dp))
-            PromisePromoCard(
-                onClick = { onIntent(ProgressIntent.OpenWeeklyChest) },
-                contentPadding = PaddingValues(18.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    PromiseStickerIcon(
-                        icon = StickerIcon.Ticket,
-                        accentColor = colors.violetIcon,
-                        size = 40.dp,
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        PromiseText(text = "Weekly chest ready", style = type.title)
-                        PromiseText(
-                            text = "All 3 quests cleared · Tap to open",
-                            style = type.body,
                             color = colors.textSecondary,
                         )
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                }
+
+                if (boosterLabel != null) {
+                    Spacer(Modifier.height(12.dp))
+                    TactileLedgeBox(
+                        fillColor = colors.slateRaised,
+                        ledgeColor = colors.slateLedge,
+                        cornerRadius = 999.dp,
+                        ledgeHeight = PromiseLedge.compact,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        PromiseText(text = "Open", style = type.meta, color = colors.paper)
-                        PromiseMinimalIcon(
-                            icon = MinimalIcon.ChevronRight,
-                            tint = colors.paper,
-                            size = 20.dp,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            PromiseFlatBoltIcon(color = colors.sun, size = 17.dp)
+                            PromiseText(
+                                text = boosterLabel,
+                                style = type.meta,
+                                color = colors.paper,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
-        } else if (cycle != null && cycle.chestOpened) {
-            Spacer(Modifier.height(22.dp))
-            PromiseInfoRow(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    PromiseStickerIcon(
-                        icon = StickerIcon.Trophy,
-                        accentColor = colors.sun,
-                        size = 30.dp,
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        PromiseText(text = "Weekly chest claimed", style = type.title)
-                        PromiseText(
-                            text = "Fresh quests reset Saturday at 4:00 AM",
-                            style = type.body,
-                            color = colors.textSecondary,
-                        )
-                    }
-                }
-            }
-        }
 
-        // 3. Weekly Quests
-        Spacer(Modifier.height(PromiseLayout.sectionGap))
-        PromiseSectionHeader(
-            title = "Weekly Quests",
-            trailingContent = {
-                if (canRerollAny) {
+            // 2. Rank Section
+            Spacer(Modifier.height(PromiseLayout.sectionGap))
+            PromiseSectionHeader(
+                title = "Rank",
+                actionLabel = "Ladder",
+                onActionClick = { onIntent(ProgressIntent.OpenRankLadder) },
+            )
+            Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+
+            PromiseOutlinedCard(
+                onClick = { onIntent(ProgressIntent.OpenRankLadder) },
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                     Row(
+                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (currentLevel > 1) {
+                            PromiseRankCrest(rankLevel = currentLevel - 1, size = 40.dp)
+                        } else {
+                            Spacer(Modifier.width(40.dp))
+                        }
+                        PromiseRankCrest(rankLevel = currentLevel, size = 104.dp)
+                        if (currentLevel < 10) {
+                            PromiseRankCrest(rankLevel = currentLevel + 1, size = 40.dp)
+                        } else {
+                            Spacer(Modifier.width(40.dp))
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    PromiseText(
+                        text = "Rank $currentLevel · ${rank.currentRank.displayName}",
+                        style = type.headline.copy(textAlign = TextAlign.Center),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    val xpLine = if (nextRank != null) {
+                        "${formatNumber(rank.totalXp)} / ${formatNumber(nextRank.requiredXp)} XP to ${nextRank.displayName}"
+                    } else {
+                        "${formatNumber(rank.totalXp)} XP · Max Rank"
+                    }
+                    PromiseText(
+                        text = xpLine,
+                        style = type.meta,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    PromiseProgressBar(
+                        progress = rank.progressFraction,
+                        fillColor = crestPalette.accent,
+                        height = 6.dp,
+                        modifier = Modifier.fillMaxWidth(0.76f),
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .heightIn(min = PromiseLayout.minTouch)
                             .clip(RoundedCornerShape(14.dp))
-                            .semantics {
-                                contentDescription = if (isRerollMode) "Cancel quest reroll" else "Reroll a weekly quest"
-                            }
-                            .clickable(role = Role.Button) { isRerollMode = !isRerollMode }
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            .semantics { contentDescription = "View freeze wallets info" }
+                            .clickable(role = Role.Button) { onIntent(ProgressIntent.OpenFreezeInfo) }
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
                     ) {
-                        PromiseMinimalIcon(
-                            icon = MinimalIcon.Refresh,
-                            tint = if (isRerollMode) colors.paper else colors.violet,
-                            size = 18.dp,
-                        )
-                        PromiseText(
-                            text = if (isRerollMode) "Cancel" else "1 reroll",
-                            style = type.meta,
-                            color = if (isRerollMode) colors.paper else colors.violet,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            PromiseStickerIcon(icon = StickerIcon.Freeze, accentColor = colors.sky, size = 20.dp)
+                            PromiseText(
+                                text = "${overview.streakState.mainFreezeWallet}/${StreakState.MAX_MAIN_FREEZES} Main",
+                                style = type.meta,
+                                color = colors.textSecondary,
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            PromiseStickerIcon(icon = StickerIcon.Freeze, accentColor = colors.mintSoft, size = 20.dp)
+                            PromiseText(
+                                text = "${overview.streakState.routineFreezeWallet}/${StreakState.MAX_ROUTINE_FREEZES} Routine",
+                                style = type.meta,
+                                color = colors.textSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3. Achievements Section
+            Spacer(Modifier.height(PromiseLayout.sectionGap))
+            PromiseSectionHeader(
+                title = "Achievements",
+                countLabel = "$unlockedLevelsCount/64",
+            )
+            Spacer(Modifier.height(8.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                overview.achievements.forEach { progress ->
+                    AchievementRow(
+                        progress = progress,
+                        onClick = { onIntent(ProgressIntent.OpenAchievementDetail(progress.category)) },
+                    )
+                }
+            }
+
+            // 4. Weekly Quests Section
+            Spacer(Modifier.height(PromiseLayout.sectionGap))
+            PromiseSectionHeader(
+                title = "Weekly Quests",
+                countLabel = if (cycle != null) "$completedQuestsCount/3" else null,
+                actionLabel = if (canRerollAny) (if (isRerollMode) "Cancel" else "Reroll") else null,
+                actionIcon = if (canRerollAny && !isRerollMode) MinimalIcon.Refresh else null,
+                onActionClick = if (canRerollAny) ({ isRerollMode = !isRerollMode }) else null,
+            )
+            AnimatedVisibility(visible = isRerollMode && canRerollAny) {
+                PromiseText(
+                    text = "Tap an unfinished quest to reroll",
+                    style = type.meta,
+                    color = colors.violet,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                )
+            }
+            Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+
+            if (cycle == null) {
+                PromiseInfoRow(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp)) {
+                    PromiseText(
+                        text = "Preparing weekly quests...",
+                        style = type.body,
+                        color = colors.textSecondary,
+                    )
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
+                    cycle.allQuests.forEach { quest ->
+                        val selectableForReroll = isRerollMode && !cycle.rerollUsed && !quest.isCompleted
+                        WeeklyQuestRowCard(
+                            quest = quest,
+                            selectableForReroll = selectableForReroll,
+                            onClick = {
+                                isRerollMode = false
+                                onIntent(ProgressIntent.OpenRerollQuest(quest.tier))
+                            },
                         )
                     }
-                } else {
-                    PromiseText(
-                        text = "Resets Sat 4:00 AM",
-                        style = type.meta,
-                        color = colors.textTertiary,
-                    )
                 }
-            },
-        )
-        AnimatedVisibility(visible = isRerollMode && canRerollAny) {
-            PromiseText(
-                text = "Tap an unfinished quest below to reroll it",
-                style = type.meta,
-                color = colors.violet,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+            }
+
+            // 5. Weekly Reward Section (bottom)
+            Spacer(Modifier.height(PromiseLayout.sectionGap))
+            PromiseSectionHeader(
+                title = "Weekly Reward",
+                countLabel = if (cycle != null && !cycle.chestOpened) "$completedQuestsCount/3" else null,
             )
-        }
-        Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+            Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
 
-        if (cycle == null) {
-            PromiseInfoRow(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp)) {
-                PromiseText(
-                    text = "Preparing this week's quests...",
-                    style = type.body,
-                    color = colors.textSecondary,
-                )
-            }
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
-                cycle.allQuests.forEach { quest ->
-                    val selectableForReroll = isRerollMode && !cycle.rerollUsed && !quest.isCompleted
-                    WeeklyQuestRowCard(
-                        quest = quest,
-                        selectableForReroll = selectableForReroll,
-                        onClick = {
-                            isRerollMode = false
-                            onIntent(ProgressIntent.OpenRerollQuest(quest.tier))
-                        },
-                    )
+            when {
+                cycle != null && cycle.isChestUnlocked -> {
+                    PromisePromoCard(
+                        onClick = { onIntent(ProgressIntent.OpenWeeklyChest) },
+                        contentPadding = PaddingValues(18.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            PromiseStickerIcon(
+                                icon = StickerIcon.Ticket,
+                                accentColor = colors.violetIcon,
+                                size = 40.dp,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                PromiseText(text = "Weekly chest ready", style = type.title)
+                                PromiseText(
+                                    text = "Tap to open reward",
+                                    style = type.body,
+                                    color = colors.paper.copy(alpha = 0.80f),
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                PromiseText(text = "Open", style = type.meta, color = colors.paper)
+                                PromiseMinimalIcon(
+                                    icon = MinimalIcon.ChevronRight,
+                                    tint = colors.paper,
+                                    size = 20.dp,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                cycle != null && cycle.chestOpened -> {
+                    PromiseInfoRow(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            PromiseStickerIcon(
+                                icon = StickerIcon.Trophy,
+                                accentColor = colors.sun,
+                                size = 32.dp,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                PromiseText(text = "Weekly reward claimed", style = type.title)
+                                PromiseText(
+                                    text = "Resets Saturday 4:00 AM",
+                                    style = type.body,
+                                    color = colors.textSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    PromiseInfoRow(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                PromiseStickerIcon(
+                                    icon = StickerIcon.Ticket,
+                                    accentColor = colors.violetIcon,
+                                    size = 34.dp,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    PromiseText(text = "Weekly Reward Chest", style = type.title)
+                                    PromiseText(
+                                        text = "$completedQuestsCount of 3 quests cleared",
+                                        style = type.body,
+                                        color = colors.textSecondary,
+                                    )
+                                }
+                            }
+                            PromiseProgressBar(
+                                progress = completedQuestsCount / 3f,
+                                fillColor = colors.violet,
+                                height = 6.dp,
+                            )
+                        }
+                    }
                 }
             }
-            if (!cycle.isChestUnlocked && !cycle.chestOpened) {
-                val doneCount = cycle.allQuests.count { it.isCompleted }
-                Spacer(Modifier.height(10.dp))
-                PromiseText(
-                    text = "$doneCount/3 quests done · Clear all 3 to unlock Reward Chest",
-                    style = type.meta,
-                    color = colors.textTertiary,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-            }
+
+            Spacer(Modifier.height(28.dp))
         }
 
-        // 4. Achievements (ALL 8 visible Day 1, flat rows matching Style Board 04 · Progress)
-        Spacer(Modifier.height(PromiseLayout.sectionGap))
-        PromiseSectionHeader(
-            title = "Achievements",
-            actionLabel = "8 total · $unlockedLevelsCount/64",
+        PromiseBottomScrollFade(
+            visible = scrollState.canScrollForward,
+            modifier = Modifier.align(Alignment.BottomCenter),
         )
-        Spacer(Modifier.height(8.dp))
-
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            overview.achievements.forEach { progress ->
-                AchievementRow(
-                    progress = progress,
-                    onClick = { onIntent(ProgressIntent.OpenAchievementDetail(progress.category)) },
-                )
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
     }
 }
 
@@ -653,26 +721,27 @@ private fun ProgressLoadingSkeleton() {
     ) {
         Box(
             modifier = Modifier
-                .size(width = 120.dp, height = 130.dp)
-                .clip(cardShape)
-                .background(colors.inkNight)
-                .border(PromiseLedge.stroke, colors.slateRaised, cardShape),
+                .size(74.dp)
+                .clip(CircleShape)
+                .background(colors.slateRaised),
         )
         Box(
             modifier = Modifier
-                .width(200.dp)
+                .width(160.dp)
                 .height(26.dp)
                 .clip(PromiseShapes.pill)
                 .background(colors.slateRaised),
         )
+        Spacer(Modifier.height(10.dp))
         Box(
             modifier = Modifier
-                .fillMaxWidth(0.62f)
-                .height(6.dp)
-                .clip(PromiseShapes.pill)
-                .background(colors.slateRaised),
+                .fillMaxWidth()
+                .height(190.dp)
+                .clip(cardShape)
+                .background(colors.inkNight)
+                .border(PromiseLedge.stroke, colors.slateRaised, cardShape),
         )
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
         repeat(3) {
             Row(
                 modifier = Modifier

@@ -46,6 +46,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.promise.core.designsystem.icon.MinimalIcon
 import app.promise.core.designsystem.icon.NavTabIcon
 import app.promise.core.designsystem.icon.PromiseMinimalIcon
@@ -531,14 +533,72 @@ fun PromiseTopBar(
 }
 
 /**
- * Standard section header (Figtree SemiBold 15sp textSecondary) with optional 48dp trailing action.
+ * Compact white tactile pill button (#F4F2FF fill + 3.5dp #DDDBE6 bottom ledge)
+ * used opposite section headings (+ Add, Manage, Books, Exam, Reroll) inside a 48dp touch target.
+ */
+@Composable
+fun PromiseCompactPrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    fillColor: Color = PromiseTheme.colors.paper,
+    ledgeColor: Color = PromiseTheme.colors.paperLedge,
+    contentColor: Color = PromiseTheme.colors.inkNight,
+    leadingIcon: (@Composable () -> Unit)? = null,
+) {
+    val colors = PromiseTheme.colors
+    val effectiveFill = if (enabled) fillColor else colors.slateRaised
+    val effectiveLedge = if (enabled) ledgeColor else colors.slateLedge
+    val effectiveContent = if (enabled) contentColor else colors.textTertiary
+
+    Box(
+        modifier = modifier.heightIn(min = PromiseLayout.minTouch),
+        contentAlignment = Alignment.Center,
+    ) {
+        TactileLedgeBox(
+            fillColor = effectiveFill,
+            ledgeColor = effectiveLedge,
+            cornerRadius = 999.dp,
+            ledgeHeight = PromiseLedge.compact,
+            onClick = onClick,
+            enabled = enabled,
+            contentAlignment = Alignment.Center,
+            contentPadding = PaddingValues(horizontal = 13.dp, vertical = 6.dp),
+            modifier = Modifier.heightIn(min = 34.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                leadingIcon?.invoke()
+                PromiseText(
+                    text = text,
+                    style = PromiseTheme.typography.button.copy(
+                        fontSize = 13.5.sp,
+                        lineHeight = 14.sp,
+                    ),
+                    color = effectiveContent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Standard section header (Bricolage Bold 21sp Paper) with optional quiet count
+ * and white tactile pill action button.
  */
 @Composable
 fun PromiseSectionHeader(
     title: String,
     modifier: Modifier = Modifier,
+    countLabel: String? = null,
     actionLabel: String? = null,
-    actionColor: Color = PromiseTheme.colors.violet,
+    actionIcon: MinimalIcon? = null,
+    actionColor: Color = PromiseTheme.colors.paper,
     onActionClick: (() -> Unit)? = null,
     trailingContent: (@Composable () -> Unit)? = null,
 ) {
@@ -547,42 +607,102 @@ fun PromiseSectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp),
+            .padding(horizontal = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PromiseText(
-            text = title,
-            style = type.sectionLabel,
-            color = colors.textSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        Row(
             modifier = Modifier.weight(1f),
-        )
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PromiseText(
+                text = title,
+                style = type.sectionTitle,
+                color = colors.paper,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (countLabel != null) {
+                PromiseText(
+                    text = countLabel,
+                    style = type.meta,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    modifier = Modifier.padding(bottom = 2.dp),
+                )
+            }
+        }
         when {
             trailingContent != null -> trailingContent()
-            actionLabel != null && onActionClick != null -> Box(
-                modifier = Modifier
-                    .heightIn(min = PromiseLayout.minTouch)
-                    .clickable(role = Role.Button, onClick = onActionClick)
-                    .padding(horizontal = 6.dp),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                PromiseText(
-                    text = actionLabel,
-                    style = type.meta,
-                    color = actionColor,
-                    maxLines = 1,
+            actionLabel != null && onActionClick != null -> {
+                val useCustomAccent = actionColor != colors.paper &&
+                    actionColor != colors.violet &&
+                    actionColor != colors.textSecondary
+                val btnFill = if (useCustomAccent) actionColor else colors.paper
+                val btnLedge = if (useCustomAccent) actionColor.solidBlockLedge() else colors.paperLedge
+                val cleanLabel = actionLabel.removePrefix("+ ").removePrefix("+")
+                val resolvedIcon = actionIcon ?: if (actionLabel.startsWith("+")) MinimalIcon.Plus else null
+                PromiseCompactPrimaryButton(
+                    text = cleanLabel,
+                    onClick = onActionClick,
+                    fillColor = btnFill,
+                    ledgeColor = btnLedge,
+                    contentColor = colors.inkNight,
+                    leadingIcon = resolvedIcon?.let { icon ->
+                        {
+                            PromiseMinimalIcon(
+                                icon = icon,
+                                tint = colors.inkNight,
+                                size = 14.dp,
+                            )
+                        }
+                    },
                 )
             }
 
             actionLabel != null -> PromiseText(
                 text = actionLabel,
                 style = type.meta,
-                color = colors.textTertiary,
+                color = colors.textSecondary,
                 maxLines = 1,
             )
         }
+    }
+}
+
+/**
+ * Smooth background-colored bottom fade veil drawn over the bottom edge of scrollable content
+ * whenever more content continues below (`scrollState.canScrollForward`), fading out cleanly
+ * once scrolled to the end. Never intercepts touch input.
+ */
+@Composable
+fun PromiseBottomScrollFade(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    fadeColor: Color = PromiseTheme.colors.inkNight,
+    height: Dp = 44.dp,
+) {
+    val alpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(180),
+        label = "bottom_scroll_fade_alpha",
+    )
+    if (alpha > 0.01f) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(height)
+                .graphicsLayer { this.alpha = alpha }
+                .background(
+                    brush = Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.68f to fadeColor.copy(alpha = 0.84f),
+                        1f to fadeColor,
+                    ),
+                ),
+        )
     }
 }
 

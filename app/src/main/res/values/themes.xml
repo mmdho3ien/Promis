@@ -4,6 +4,7 @@
     <style name="Theme.Promise" parent="android:Theme.NoTitleBar">
         <item name="android:windowBackground">#090B18</item>
         <item name="android:colorBackground">#090B18</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>

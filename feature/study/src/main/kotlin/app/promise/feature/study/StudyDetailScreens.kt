@@ -29,12 +29,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.promise.core.data.repository.ExamWithReadiness
+import app.promise.core.designsystem.component.PromiseBottomScrollFade
 import app.promise.core.designsystem.component.PromiseDrumWheelPicker
 import app.promise.core.designsystem.component.PromiseOutlinedCard
 import app.promise.core.designsystem.component.PromisePrimaryButton
 import app.promise.core.designsystem.component.PromiseProgressBar
 import app.promise.core.designsystem.component.PromisePromoCard
 import app.promise.core.designsystem.component.PromiseSecondaryButton
+import app.promise.core.designsystem.component.PromiseSectionHeader
 import app.promise.core.designsystem.component.PromiseSheetHeader
 import app.promise.core.designsystem.component.PromiseSheetModal
 import app.promise.core.designsystem.component.PromiseText
@@ -74,6 +76,7 @@ internal fun ExamDetailScreen(
     val type = PromiseTheme.typography
     val soundEnabled = PromiseTheme.soundEffectsEnabled
     val soundPlayer = PromiseTheme.soundPlayer
+    val scrollState = rememberScrollState()
     val exam = examWithReadiness.exam
     val readiness = examWithReadiness.readiness
     val chaptersProgress = examWithReadiness.chaptersProgress
@@ -142,63 +145,62 @@ internal fun ExamDetailScreen(
                 },
             )
 
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp),
-            ) {
-                PromisePromoCard(contentPadding = PaddingValues(20.dp)) {
-                    Column {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            PromiseStickerIcon(
-                                icon = StickerIcon.Cap,
-                                accentColor = if (exam.isArchived) colors.mint else colors.violetIcon,
-                                size = 42.dp,
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                PromiseText(
-                                    text = if (exam.isArchived) {
-                                        "Score ${exam.score ?: 0}/20 · $completedStages/$totalStages stages"
-                                    } else {
-                                        "$completedStages / $totalStages stages"
-                                    },
-                                    style = type.headline,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+            Box(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(scrollState)
+                        .padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp),
+                ) {
+                    PromisePromoCard(contentPadding = PaddingValues(20.dp)) {
+                        Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                PromiseStickerIcon(
+                                    icon = StickerIcon.Cap,
+                                    accentColor = if (exam.isArchived) colors.mint else colors.violetIcon,
+                                    size = 42.dp,
                                 )
-                                Spacer(Modifier.height(3.dp))
-                                PromiseText(
-                                    text = buildString {
-                                        linkedBook?.let { append("${it.title} · ") }
-                                        append(pulseSubtitle)
-                                    },
-                                    style = type.body,
-                                    color = colors.textSecondary,
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    PromiseText(
+                                        text = if (exam.isArchived) {
+                                            "Score ${exam.score ?: 0}/20 · $completedStages/$totalStages stages"
+                                        } else {
+                                            "$completedStages / $totalStages stages"
+                                        },
+                                        style = type.headline,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(Modifier.height(3.dp))
+                                    PromiseText(
+                                        text = buildString {
+                                            linkedBook?.let { append("${it.title} · ") }
+                                            append(pulseSubtitle)
+                                        },
+                                        style = type.body,
+                                        color = colors.textSecondary,
+                                    )
+                                }
                             }
+                            Spacer(Modifier.height(14.dp))
+                            PromiseProgressBar(
+                                progress = masteryFraction,
+                                fillColor = pulseColor,
+                                trackColor = colors.inkNight,
+                                height = 10.dp,
+                            )
                         }
-                        Spacer(Modifier.height(14.dp))
-                        PromiseProgressBar(
-                            progress = masteryFraction,
-                            fillColor = pulseColor,
-                            trackColor = colors.inkNight,
-                            height = 10.dp,
-                        )
                     }
-                }
 
-                Spacer(Modifier.height(PromiseLayout.sectionGap))
-                PromiseText(
-                    text = "Chapters · 3-Stage Mastery",
-                    style = type.sectionLabel,
-                    color = colors.textSecondary,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+                    Spacer(Modifier.height(PromiseLayout.sectionGap))
+                    PromiseSectionHeader(
+                        title = "Chapters",
+                        countLabel = "${chaptersProgress.size}",
+                    )
+                    Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
 
                 // Clean 2-row chapter card (P0-7): Title + x/3 on top; 3 tactile 44dp stage pills below;
                 // tapping the title opens Focus / + Today actions without crowding 360dp layouts.
@@ -296,17 +298,13 @@ internal fun ExamDetailScreen(
                     }
                 }
 
-                if (!exam.isArchived && chaptersProgress.isNotEmpty()) {
-                    Spacer(Modifier.height(14.dp))
-                    PromiseText(
-                        text = "Tap any chapter title to start Focus or push a stage to Today (+${XpEconomy.EXAM_STAGE_XP} XP)",
-                        style = type.meta,
-                        color = colors.textSecondary,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
+                    Spacer(Modifier.height(24.dp))
                 }
 
-                Spacer(Modifier.height(16.dp))
+                PromiseBottomScrollFade(
+                    visible = scrollState.canScrollForward,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
             }
 
             Column(
@@ -358,7 +356,7 @@ internal fun ExamDetailScreen(
                     onClose = { activeChapterAction = null },
                 )
                 PromiseText(
-                    text = "${exam.title} · +${XpEconomy.EXAM_STAGE_XP} XP per stage",
+                    text = exam.title,
                     style = type.body,
                     color = colors.textSecondary,
                 )
@@ -474,7 +472,7 @@ internal fun ExamScoreLoggerScreen(
         )
         Spacer(Modifier.height(6.dp))
         PromiseText(
-            text = "Scroll to log your final score out of 20",
+            text = "Final score out of 20",
             style = type.body,
             color = colors.textSecondary,
         )

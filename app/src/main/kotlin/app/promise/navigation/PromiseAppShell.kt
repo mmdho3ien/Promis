@@ -5,6 +5,8 @@ import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -12,16 +14,23 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,6 +38,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -44,9 +54,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.promise.core.data.auth.AuthState
@@ -54,14 +72,19 @@ import app.promise.core.data.repository.PromiseCelebrationEvent
 import app.promise.core.data.sync.SyncStatus
 import app.promise.core.designsystem.component.LocalPromiseOverlayHost
 import app.promise.core.designsystem.component.PromiseBottomNav
+import app.promise.core.designsystem.component.PromiseBottomScrollFade
 import app.promise.core.designsystem.component.PromiseCelebrationOverlay
 import app.promise.core.designsystem.component.PromiseDestructiveButton
 import app.promise.core.designsystem.component.PromiseFeedbackPill
+import app.promise.core.designsystem.component.PromiseInfoRow
 import app.promise.core.designsystem.component.PromiseOutlinedCard
 import app.promise.core.designsystem.component.PromiseOverlayHost
+import app.promise.core.designsystem.component.PromisePrimaryButton
+import app.promise.core.designsystem.component.PromiseProgressBar
 import app.promise.core.designsystem.component.PromisePromoCard
 import app.promise.core.designsystem.component.PromiseRankCrest
 import app.promise.core.designsystem.component.PromiseSecondaryButton
+import app.promise.core.designsystem.component.PromiseSectionHeader
 import app.promise.core.designsystem.component.PromiseSheetHeader
 import app.promise.core.designsystem.component.PromiseSheetModal
 import app.promise.core.designsystem.component.PromiseSwitch
@@ -78,11 +101,15 @@ import app.promise.core.designsystem.icon.StickerIcon
 import app.promise.core.designsystem.sound.PromiseSoundCue
 import app.promise.core.designsystem.theme.PromiseLayout
 import app.promise.core.designsystem.theme.PromiseTheme
+import app.promise.core.domain.model.StreakState
+import app.promise.core.domain.quest.ActiveWeeklyQuest
 import app.promise.core.domain.quest.ChestReward
+import app.promise.core.domain.quest.QuestMetricKind
+import app.promise.core.domain.quest.QuestTier
 import app.promise.feature.progress.ProgressRoute
 import app.promise.feature.progress.achievementVisualFor
 import app.promise.feature.projects.ProjectsRoute
-import app.promise.feature.routines.RoutinesRoute
+import app.promise.feature.routines.RoutinesSheetHost
 import app.promise.feature.study.StudyRoute
 import app.promise.feature.today.TodayRoute
 import kotlinx.coroutines.delay
@@ -91,10 +118,11 @@ import java.util.Locale
 
 private enum class OverlayScreen {
     None,
-    Routines,
     Settings,
     TestMode,
 }
+
+private const val DRAWER_WIDTH_FRACTION = 0.82f
 
 @Composable
 fun PromiseAppShell(
@@ -111,14 +139,35 @@ fun PromiseAppShell(
         val colors = PromiseTheme.colors
         val overlayHostState = rememberPromiseOverlayHostState()
         val tabStateHolder = rememberSaveableStateHolder()
-        val slideOffsetPx = with(LocalDensity.current) { 24.dp.roundToPx() }
+        val density = LocalDensity.current
+        val slideOffsetPx = with(density) { 24.dp.roundToPx() }
 
         var selectedTab by rememberSaveable { mutableStateOf(NavTabIcon.TodayFlame) }
         var overlay by rememberSaveable { mutableStateOf(OverlayScreen.None) }
+        var drawerOpen by rememberSaveable { mutableStateOf(false) }
+        var routinesSheetOpen by rememberSaveable { mutableStateOf(false) }
         var focusTimerTrigger by rememberSaveable { mutableIntStateOf(0) }
+        var openAddTaskRequestId by rememberSaveable { mutableIntStateOf(0) }
+        var openBooksRequestId by rememberSaveable { mutableIntStateOf(0) }
         var isFocusTimerVisible by remember { mutableStateOf(false) }
         var lastBackPressMs by remember { mutableLongStateOf(0L) }
         var showExitHint by remember { mutableStateOf(false) }
+
+        val profileName = remember(shellState.authState) {
+            when (val auth = shellState.authState) {
+                is AuthState.SignedIn -> auth.user.displayName?.takeIf { it.isNotBlank() }
+                    ?: auth.user.email?.substringBefore('@')?.takeIf { it.isNotBlank() }
+                    ?: "Promise"
+
+                else -> "Promise"
+            }
+        }
+
+        val drawerProgress by animateFloatAsState(
+            targetValue = if (drawerOpen) 1f else 0f,
+            animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+            label = "underlay_drawer_progress",
+        )
 
         LaunchedEffect(showExitHint) {
             if (showExitHint) {
@@ -128,10 +177,12 @@ fun PromiseAppShell(
         }
 
         // PRD v1.3 §5 Back Button Mandate:
-        // 1) Dismiss active celebration -> 2) Close active modal/sub-screen -> 3) Return to Today from other tabs -> 4) Double-tap within 2s to exit Today.
+        // 1) Dismiss active celebration -> 2) Close routines sheet / drawer / overlay -> 3) Return to Today -> 4) Double-tap within 2s to exit.
         BackHandler(enabled = true) {
             when {
                 shellState.activeCelebration != null -> viewModel.dismissCelebration()
+                routinesSheetOpen -> routinesSheetOpen = false
+                drawerOpen -> drawerOpen = false
                 overlay == OverlayScreen.TestMode -> overlay = OverlayScreen.Settings
                 overlay != OverlayScreen.None -> overlay = OverlayScreen.None
                 selectedTab != NavTabIcon.TodayFlame -> selectedTab = NavTabIcon.TodayFlame
@@ -148,157 +199,265 @@ fun PromiseAppShell(
         }
 
         CompositionLocalProvider(LocalPromiseOverlayHost provides overlayHostState) {
-            Box(
+            BoxWithConstraints(
                 modifier = modifier
                     .fillMaxSize()
                     .background(colors.inkNight),
             ) {
-                // Layer 1: Inset-bounded app shell & bottom navigation
+                val maxSlidePx = with(density) { (maxWidth * DRAWER_WIDTH_FRACTION).toPx() }
+                val drawerCornerDp = (28.dp * drawerProgress)
+                val drawerShape = RoundedCornerShape(topStart = drawerCornerDp, bottomStart = drawerCornerDp)
+
+                // Layer 0: Underlay Drawer (sits underneath main app; exposed as main app slides right)
+                if (drawerProgress > 0.005f) {
+                    PromiseUnderlayDrawer(
+                        profileName = profileName,
+                        summary = shellState.drawerSummary,
+                        onOpenSettings = {
+                            drawerOpen = false
+                            overlay = OverlayScreen.Settings
+                        },
+                        onOpenWeeklyChest = {
+                            drawerOpen = false
+                            viewModel.openWeeklyChestFromDrawer()
+                        },
+                        onOpenRoutines = {
+                            drawerOpen = false
+                            routinesSheetOpen = true
+                        },
+                        onOpenBooks = {
+                            drawerOpen = false
+                            selectedTab = NavTabIcon.StudyBook
+                            openBooksRequestId++
+                        },
+                        onOpenFocusTimer = {
+                            drawerOpen = false
+                            focusTimerTrigger++
+                            selectedTab = NavTabIcon.StudyBook
+                        },
+                        onOpenProgress = {
+                            drawerOpen = false
+                            selectedTab = NavTabIcon.ProgressTrophy
+                        },
+                        onNewTask = {
+                            drawerOpen = false
+                            selectedTab = NavTabIcon.TodayFlame
+                            openAddTaskRequestId++
+                        },
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(DRAWER_WIDTH_FRACTION)
+                            .align(Alignment.CenterStart),
+                    )
+                }
+
+                // Layer 1: Main App Surface (slides aside to the right when underlay drawer opens)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .windowInsetsPadding(WindowInsets.statusBars)
-                        .windowInsetsPadding(WindowInsets.navigationBars),
-                ) {
-                    AnimatedContent(
-                        targetState = overlay,
-                        transitionSpec = {
-                            val enteringOverlay = targetState != OverlayScreen.None &&
-                                (initialState == OverlayScreen.None || targetState == OverlayScreen.TestMode)
-                            if (enteringOverlay) {
-                                (fadeIn(tween(160)) + slideInHorizontally(tween(180)) { slideOffsetPx }) togetherWith
-                                    (fadeOut(tween(120)) + slideOutHorizontally(tween(160)) { -slideOffsetPx / 2 })
+                        .graphicsLayer {
+                            translationX = maxSlidePx * drawerProgress
+                        }
+                        .then(
+                            if (drawerProgress > 0.005f) {
+                                Modifier
+                                    .clip(drawerShape)
+                                    .border(
+                                        width = 1.5.dp,
+                                        color = colors.slateRaised.copy(alpha = drawerProgress),
+                                        shape = drawerShape,
+                                    )
                             } else {
-                                (fadeIn(tween(160)) + slideInHorizontally(tween(180)) { -slideOffsetPx }) togetherWith
-                                    (fadeOut(tween(120)) + slideOutHorizontally(tween(160)) { slideOffsetPx / 2 })
-                            }
-                        },
-                        label = "shell_overlay_transition",
-                    ) { currentOverlay ->
-                        when (currentOverlay) {
-                            OverlayScreen.Routines -> {
-                                RoutinesRoute(onBack = { overlay = OverlayScreen.None })
-                            }
+                                Modifier
+                            },
+                        )
+                        .background(colors.inkNight),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                            .windowInsetsPadding(WindowInsets.navigationBars),
+                    ) {
+                        AnimatedContent(
+                            targetState = overlay,
+                            transitionSpec = {
+                                val enteringOverlay = targetState != OverlayScreen.None &&
+                                    (initialState == OverlayScreen.None || targetState == OverlayScreen.TestMode)
+                                if (enteringOverlay) {
+                                    (fadeIn(tween(160)) + slideInHorizontally(tween(180)) { slideOffsetPx }) togetherWith
+                                        (fadeOut(tween(120)) + slideOutHorizontally(tween(160)) { -slideOffsetPx / 2 })
+                                } else {
+                                    (fadeIn(tween(160)) + slideInHorizontally(tween(180)) { -slideOffsetPx }) togetherWith
+                                        (fadeOut(tween(120)) + slideOutHorizontally(tween(160)) { slideOffsetPx / 2 })
+                                }
+                            },
+                            label = "shell_overlay_transition",
+                        ) { currentOverlay ->
+                            when (currentOverlay) {
+                                OverlayScreen.Settings -> {
+                                    SettingsScreen(
+                                        state = shellState,
+                                        onBack = { overlay = OverlayScreen.None },
+                                        onToggleHaptics = viewModel::setHapticFeedback,
+                                        onToggleSounds = viewModel::setSoundEffects,
+                                        onToggleTestMode = viewModel::setTestModeEnabled,
+                                        onOpenTestLab = { overlay = OverlayScreen.TestMode },
+                                        onSyncNow = viewModel::triggerManualSync,
+                                        onSignIn = viewModel::signInWithGoogle,
+                                        onSignOut = viewModel::signOut,
+                                        onDismissAuthMessage = viewModel::dismissAuthMessage,
+                                    )
+                                }
 
-                            OverlayScreen.Settings -> {
-                                SettingsScreen(
-                                    state = shellState,
-                                    onBack = { overlay = OverlayScreen.None },
-                                    onToggleHaptics = viewModel::setHapticFeedback,
-                                    onToggleSounds = viewModel::setSoundEffects,
-                                    onToggleTestMode = viewModel::setTestModeEnabled,
-                                    onOpenTestLab = { overlay = OverlayScreen.TestMode },
-                                    onSyncNow = viewModel::triggerManualSync,
-                                    onSignIn = viewModel::signInWithGoogle,
-                                    onSignOut = viewModel::signOut,
-                                    onDismissAuthMessage = viewModel::dismissAuthMessage,
-                                )
-                            }
+                                OverlayScreen.TestMode -> {
+                                    TestModeScreen(
+                                        snapshot = shellState.testMode,
+                                        feedback = shellState.testModeFeedback,
+                                        isBusy = shellState.isTestActionRunning,
+                                        onBack = { overlay = OverlayScreen.Settings },
+                                        onDismissFeedback = viewModel::dismissTestModeFeedback,
+                                        onJumpToScreen = { destination ->
+                                            when (destination) {
+                                                TestJumpDestination.Today -> {
+                                                    selectedTab = NavTabIcon.TodayFlame
+                                                    overlay = OverlayScreen.None
+                                                }
+                                                TestJumpDestination.Routines -> {
+                                                    selectedTab = NavTabIcon.TodayFlame
+                                                    overlay = OverlayScreen.None
+                                                    routinesSheetOpen = true
+                                                }
+                                                TestJumpDestination.Study -> {
+                                                    selectedTab = NavTabIcon.StudyBook
+                                                    overlay = OverlayScreen.None
+                                                }
+                                                TestJumpDestination.FocusTimer -> {
+                                                    focusTimerTrigger++
+                                                    selectedTab = NavTabIcon.StudyBook
+                                                    overlay = OverlayScreen.None
+                                                }
+                                                TestJumpDestination.Projects -> {
+                                                    selectedTab = NavTabIcon.ProjectsTarget
+                                                    overlay = OverlayScreen.None
+                                                }
+                                                TestJumpDestination.Progress -> {
+                                                    selectedTab = NavTabIcon.ProgressTrophy
+                                                    overlay = OverlayScreen.None
+                                                }
+                                            }
+                                        },
+                                        onAdvanceDays = viewModel::advanceDaysAndRollover,
+                                        onJumpNextSaturday = viewModel::jumpToNextSaturdayAndRollover,
+                                        onResetClock = viewModel::resetClockToLive,
+                                        onQualifyNormalStreak = viewModel::qualifyNormalStreakToday,
+                                        onQualifySuperStreak = viewModel::qualifySuperStreakToday,
+                                        onSetStreakDays = viewModel::setMainStreakDays,
+                                        onSetFreezes = viewModel::setFreezeWallets,
+                                        onToggleBooster = viewModel::toggle2xBooster,
+                                        onGrantXp = viewModel::grantTestXp,
+                                        onJumpNextRank = viewModel::jumpToNextRank,
+                                        onCompleteWeeklyQuests = viewModel::completeAllWeeklyQuests,
+                                        onPreviewRankUp = viewModel::previewRankUp,
+                                        onPreviewAchievement = viewModel::previewAchievement,
+                                        onPreviewProjectCleared = viewModel::previewProjectCleared,
+                                        onPreviewWeeklyChest = viewModel::previewWeeklyChest,
+                                        onSeedDemoWorkspace = viewModel::seedFullDemoWorkspace,
+                                        onWipeLocalData = viewModel::wipeAllLocalData,
+                                    )
+                                }
 
-                            OverlayScreen.TestMode -> {
-                                TestModeScreen(
-                                    snapshot = shellState.testMode,
-                                    feedback = shellState.testModeFeedback,
-                                    isBusy = shellState.isTestActionRunning,
-                                    onBack = { overlay = OverlayScreen.Settings },
-                                    onDismissFeedback = viewModel::dismissTestModeFeedback,
-                                    onJumpToScreen = { destination ->
-                                        when (destination) {
-                                            TestJumpDestination.Today -> {
-                                                selectedTab = NavTabIcon.TodayFlame
-                                                overlay = OverlayScreen.None
-                                            }
-                                            TestJumpDestination.Routines -> {
-                                                overlay = OverlayScreen.Routines
-                                            }
-                                            TestJumpDestination.Study -> {
-                                                selectedTab = NavTabIcon.StudyBook
-                                                overlay = OverlayScreen.None
-                                            }
-                                            TestJumpDestination.FocusTimer -> {
-                                                focusTimerTrigger++
-                                                selectedTab = NavTabIcon.StudyBook
-                                                overlay = OverlayScreen.None
-                                            }
-                                            TestJumpDestination.Projects -> {
-                                                selectedTab = NavTabIcon.ProjectsTarget
-                                                overlay = OverlayScreen.None
-                                            }
-                                            TestJumpDestination.Progress -> {
-                                                selectedTab = NavTabIcon.ProgressTrophy
-                                                overlay = OverlayScreen.None
-                                            }
-                                        }
-                                    },
-                                    onAdvanceDays = viewModel::advanceDaysAndRollover,
-                                    onJumpNextSaturday = viewModel::jumpToNextSaturdayAndRollover,
-                                    onResetClock = viewModel::resetClockToLive,
-                                    onQualifyNormalStreak = viewModel::qualifyNormalStreakToday,
-                                    onQualifySuperStreak = viewModel::qualifySuperStreakToday,
-                                    onSetStreakDays = viewModel::setMainStreakDays,
-                                    onSetFreezes = viewModel::setFreezeWallets,
-                                    onToggleBooster = viewModel::toggle2xBooster,
-                                    onGrantXp = viewModel::grantTestXp,
-                                    onJumpNextRank = viewModel::jumpToNextRank,
-                                    onCompleteWeeklyQuests = viewModel::completeAllWeeklyQuests,
-                                    onPreviewRankUp = viewModel::previewRankUp,
-                                    onPreviewAchievement = viewModel::previewAchievement,
-                                    onPreviewProjectCleared = viewModel::previewProjectCleared,
-                                    onPreviewWeeklyChest = viewModel::previewWeeklyChest,
-                                    onSeedDemoWorkspace = viewModel::seedFullDemoWorkspace,
-                                    onWipeLocalData = viewModel::wipeAllLocalData,
-                                )
-                            }
+                                OverlayScreen.None -> {
+                                    Column(modifier = Modifier.fillMaxSize()) {
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            AnimatedContent(
+                                                targetState = selectedTab,
+                                                transitionSpec = {
+                                                    fadeIn(tween(120)) togetherWith fadeOut(tween(120))
+                                                },
+                                                label = "shell_tab_crossfade",
+                                            ) { tab ->
+                                                tabStateHolder.SaveableStateProvider(tab) {
+                                                    when (tab) {
+                                                        NavTabIcon.TodayFlame -> TodayRoute(
+                                                            onOpenDrawer = { drawerOpen = true },
+                                                            onOpenRoutinesSheet = { routinesSheetOpen = true },
+                                                            onStartFocus = {
+                                                                focusTimerTrigger++
+                                                                selectedTab = NavTabIcon.StudyBook
+                                                            },
+                                                            openAddTaskRequestId = openAddTaskRequestId,
+                                                        )
 
-                            OverlayScreen.None -> {
-                                Column(modifier = Modifier.fillMaxSize()) {
-                                    Box(modifier = Modifier.weight(1f)) {
-                                        AnimatedContent(
-                                            targetState = selectedTab,
-                                            transitionSpec = {
-                                                fadeIn(tween(120)) togetherWith fadeOut(tween(120))
-                                            },
-                                            label = "shell_tab_crossfade",
-                                        ) { tab ->
-                                            tabStateHolder.SaveableStateProvider(tab) {
-                                                when (tab) {
-                                                    NavTabIcon.TodayFlame -> TodayRoute(
-                                                        onOpenRoutines = { overlay = OverlayScreen.Routines },
-                                                        onOpenSettings = { overlay = OverlayScreen.Settings },
-                                                        onStartFocus = {
-                                                            focusTimerTrigger++
-                                                            selectedTab = NavTabIcon.StudyBook
-                                                        },
-                                                    )
+                                                        NavTabIcon.StudyBook -> StudyRoute(
+                                                            openFocusTimerRequestId = focusTimerTrigger,
+                                                            openBooksRequestId = openBooksRequestId,
+                                                            onFocusTimerVisibilityChanged = { isFocusTimerVisible = it },
+                                                        )
 
-                                                    NavTabIcon.StudyBook -> StudyRoute(
-                                                        openFocusTimerRequestId = focusTimerTrigger,
-                                                        onFocusTimerVisibilityChanged = { isFocusTimerVisible = it },
-                                                    )
-
-                                                    NavTabIcon.ProjectsTarget -> ProjectsRoute()
-                                                    NavTabIcon.ProgressTrophy -> ProgressRoute()
+                                                        NavTabIcon.ProjectsTarget -> ProjectsRoute()
+                                                        NavTabIcon.ProgressTrophy -> ProgressRoute(
+                                                            profileName = profileName,
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
-                                    }
 
-                                    AnimatedVisibility(
-                                        visible = !(selectedTab == NavTabIcon.StudyBook && isFocusTimerVisible),
-                                    ) {
-                                        PromiseBottomNav(
-                                            selectedTab = selectedTab,
-                                            onSelectTab = { selectedTab = it },
-                                        )
+                                        AnimatedVisibility(
+                                            visible = !(selectedTab == NavTabIcon.StudyBook && isFocusTimerVisible),
+                                        ) {
+                                            PromiseBottomNav(
+                                                selectedTab = selectedTab,
+                                                onSelectTab = { selectedTab = it },
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+
+                    // Dim + tap/swipe-to-close scrim over the pushed-aside foreground surface
+                    if (drawerProgress > 0.005f) {
+                        val scrimInteraction = remember { MutableInteractionSource() }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(colors.inkNight.copy(alpha = 0.34f * drawerProgress))
+                                .semantics { contentDescription = "Close menu" }
+                                .clickable(
+                                    interactionSource = scrimInteraction,
+                                    indication = null,
+                                    enabled = drawerOpen,
+                                    role = Role.Button,
+                                    onClick = { drawerOpen = false },
+                                )
+                                .pointerInput(drawerOpen) {
+                                    if (!drawerOpen) return@pointerInput
+                                    var totalDrag = 0f
+                                    detectHorizontalDragGestures(
+                                        onDragStart = { totalDrag = 0f },
+                                        onHorizontalDrag = { _, dragAmount ->
+                                            totalDrag += dragAmount
+                                            if (totalDrag < -40f) {
+                                                drawerOpen = false
+                                            }
+                                        },
+                                    )
+                                },
+                        )
+                    }
                 }
 
-                // Layer 2: Root Overlay Host for all PromiseSheetModals (covers bottom nav & system bars)
+                // Layer 2: Root Overlay Host for all PromiseSheetModals (covers bottom nav, drawer & system bars)
                 PromiseOverlayHost(state = overlayHostState)
+
+                // Routines Manager Bottom Sheet (portaled into Layer 2 via LocalPromiseOverlayHost)
+                RoutinesSheetHost(
+                    visible = routinesSheetOpen,
+                    onDismiss = { routinesSheetOpen = false },
+                )
 
                 // Layer 3: Double-back Exit Hint Pill
                 PromiseToastHost(
@@ -320,6 +479,444 @@ fun PromiseAppShell(
                     onDismiss = viewModel::dismissCelebration,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun PromiseUnderlayDrawer(
+    profileName: String,
+    summary: DrawerSummary,
+    onOpenSettings: () -> Unit,
+    onOpenWeeklyChest: () -> Unit,
+    onOpenRoutines: () -> Unit,
+    onOpenBooks: () -> Unit,
+    onOpenFocusTimer: () -> Unit,
+    onOpenProgress: () -> Unit,
+    onNewTask: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = PromiseTheme.colors
+    val type = PromiseTheme.typography
+    val scrollState = rememberScrollState()
+    val cycle = summary.weeklyQuestCycle
+    val completedQuests = cycle?.allQuests?.count { it.isCompleted } ?: 0
+    val initial = profileName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "P"
+
+    Column(
+        modifier = modifier
+            .background(colors.inkNight)
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(start = 18.dp, end = 16.dp, top = 14.dp, bottom = 18.dp),
+    ) {
+        // Profile Header + Settings Gear
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(colors.violetDeep)
+                    .border(width = 1.5.dp, color = colors.violet, shape = CircleShape)
+                    .semantics { contentDescription = "Open progress" }
+                    .clickable(role = Role.Button, onClick = onOpenProgress),
+                contentAlignment = Alignment.Center,
+            ) {
+                PromiseText(
+                    text = initial,
+                    style = type.title.copy(fontSize = 19.sp),
+                    color = colors.paper,
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(role = Role.Button, onClick = onOpenProgress)
+                    .padding(vertical = 2.dp),
+            ) {
+                PromiseText(
+                    text = profileName,
+                    style = type.title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                PromiseText(
+                    text = "Rank ${summary.rankLevel} · ${summary.rankName}",
+                    style = type.meta,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(PromiseLayout.minTouch)
+                    .clip(CircleShape)
+                    .semantics { contentDescription = "Open settings" }
+                    .clickable(role = Role.Button, onClick = onOpenSettings),
+                contentAlignment = Alignment.Center,
+            ) {
+                PromiseMinimalIcon(
+                    icon = MinimalIcon.Gear,
+                    tint = colors.textSecondary,
+                    size = 24.dp,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // Scrollable Drawer Body with bottom fade veil
+        Box(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scrollState),
+            ) {
+                // Weekly Reward Hero Slot
+                when {
+                    cycle != null && cycle.isChestUnlocked -> {
+                        PromisePromoCard(
+                            onClick = onOpenWeeklyChest,
+                            contentPadding = PaddingValues(16.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                PromiseStickerIcon(
+                                    icon = StickerIcon.Ticket,
+                                    accentColor = colors.violetIcon,
+                                    size = 34.dp,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    PromiseText(
+                                        text = "Weekly Reward",
+                                        style = type.title,
+                                        maxLines = 1,
+                                    )
+                                    PromiseText(
+                                        text = "Chest ready · Tap to open",
+                                        style = type.meta,
+                                        color = colors.paper.copy(alpha = 0.82f),
+                                        maxLines = 1,
+                                    )
+                                }
+                                PromiseMinimalIcon(
+                                    icon = MinimalIcon.ChevronRight,
+                                    tint = colors.paper,
+                                    size = 18.dp,
+                                )
+                            }
+                        }
+                    }
+
+                    cycle != null && cycle.chestOpened -> {
+                        PromiseInfoRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                PromiseStickerIcon(
+                                    icon = StickerIcon.Trophy,
+                                    accentColor = colors.sun,
+                                    size = 28.dp,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    PromiseText(
+                                        text = "Weekly Reward",
+                                        style = type.title,
+                                        maxLines = 1,
+                                    )
+                                    PromiseText(
+                                        text = "Claimed · Resets Sat 4 AM",
+                                        style = type.meta,
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    else -> {
+                        PromisePromoCard(
+                            onClick = onOpenProgress,
+                            contentPadding = PaddingValues(16.dp),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    PromiseStickerIcon(
+                                        icon = StickerIcon.Ticket,
+                                        accentColor = colors.violetIcon,
+                                        size = 32.dp,
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        PromiseText(
+                                            text = "Weekly Reward",
+                                            style = type.title,
+                                            maxLines = 1,
+                                        )
+                                        PromiseText(
+                                            text = "$completedQuests / 3 quests cleared",
+                                            style = type.meta,
+                                            color = colors.paper.copy(alpha = 0.80f),
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    PromiseMinimalIcon(
+                                        icon = MinimalIcon.ChevronRight,
+                                        tint = colors.paper.copy(alpha = 0.85f),
+                                        size = 18.dp,
+                                    )
+                                }
+                                PromiseProgressBar(
+                                    progress = completedQuests / 3f,
+                                    fillColor = colors.violet,
+                                    trackColor = colors.violetDeepTrack,
+                                    height = 5.dp,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(16.dp))
+
+                // Quick Navigation Options
+                DrawerQuickOptionRow(
+                    label = "Routines",
+                    leadingIcon = {
+                        PromiseMinimalIcon(
+                            icon = MinimalIcon.SunRoutine,
+                            tint = colors.paper,
+                            size = 21.dp,
+                        )
+                    },
+                    badgeText = if (summary.routinesTotal > 0) "${summary.routinesDone}/${summary.routinesTotal}" else null,
+                    badgeHighlight = summary.routinesTotal > 0 && summary.routinesDone < summary.routinesTotal,
+                    onClick = onOpenRoutines,
+                )
+                DrawerQuickOptionRow(
+                    label = "Books",
+                    leadingIcon = {
+                        PromiseMinimalIcon(
+                            icon = MinimalIcon.Book,
+                            tint = colors.paper,
+                            size = 21.dp,
+                        )
+                    },
+                    badgeText = summary.booksCount.takeIf { it > 0 }?.toString(),
+                    onClick = onOpenBooks,
+                )
+                DrawerQuickOptionRow(
+                    label = "Focus Timer",
+                    leadingIcon = {
+                        PromiseMinimalIcon(
+                            icon = MinimalIcon.Timer,
+                            tint = colors.paper,
+                            size = 21.dp,
+                        )
+                    },
+                    onClick = onOpenFocusTimer,
+                )
+                DrawerQuickOptionRow(
+                    label = "Freezes",
+                    leadingIcon = {
+                        PromiseStickerIcon(
+                            icon = StickerIcon.Freeze,
+                            accentColor = colors.sky,
+                            size = 22.dp,
+                        )
+                    },
+                    badgeText = "${summary.mainFreezes}/${StreakState.MAX_MAIN_FREEZES} · ${summary.routineFreezes}/${StreakState.MAX_ROUTINE_FREEZES}",
+                    onClick = onOpenProgress,
+                )
+
+                // Weekly Quests Section
+                if (cycle != null) {
+                    Spacer(Modifier.height(18.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        PromiseText(
+                            text = "Weekly Quests",
+                            style = type.sectionTitle.copy(fontSize = 18.sp),
+                            color = colors.paper,
+                        )
+                        PromiseText(
+                            text = "$completedQuests/3",
+                            style = type.meta,
+                            color = colors.textSecondary,
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        cycle.allQuests.forEach { quest ->
+                            DrawerQuestRow(
+                                quest = quest,
+                                onClick = onOpenProgress,
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(20.dp))
+            }
+
+            PromiseBottomScrollFade(
+                visible = scrollState.canScrollForward,
+                height = 36.dp,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // Floating White Primary CTA at bottom of drawer
+        PromisePrimaryButton(
+            text = "New Task",
+            onClick = onNewTask,
+            trailingIcon = {
+                PromiseMinimalIcon(
+                    icon = MinimalIcon.Plus,
+                    tint = colors.inkNight,
+                    size = 20.dp,
+                )
+            },
+        )
+    }
+}
+
+@Composable
+private fun DrawerQuickOptionRow(
+    label: String,
+    leadingIcon: @Composable () -> Unit,
+    onClick: () -> Unit,
+    badgeText: String? = null,
+    badgeHighlight: Boolean = false,
+) {
+    val colors = PromiseTheme.colors
+    val type = PromiseTheme.typography
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = PromiseLayout.minTouch)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier.size(26.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            leadingIcon()
+        }
+        PromiseText(
+            text = label,
+            style = type.title,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (badgeText != null) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (badgeHighlight) colors.violetDeep else colors.slateRaised)
+                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                PromiseText(
+                    text = badgeText,
+                    style = type.meta.copy(fontSize = 12.sp),
+                    color = if (badgeHighlight) colors.paper else colors.textSecondary,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerQuestRow(
+    quest: ActiveWeeklyQuest,
+    onClick: () -> Unit,
+) {
+    val colors = PromiseTheme.colors
+    val type = PromiseTheme.typography
+    val icon = when (quest.tier) {
+        QuestTier.BRONZE -> StickerIcon.Trophy
+        QuestTier.SILVER -> StickerIcon.Bolt
+        QuestTier.GOLD -> StickerIcon.Crown
+    }
+    val accent = when (quest.tier) {
+        QuestTier.BRONZE -> colors.streakOrange
+        QuestTier.SILVER -> colors.sky
+        QuestTier.GOLD -> colors.sun
+    }
+    val statusText = when {
+        quest.isCompleted -> "Done"
+        quest.template.metricKind == QuestMetricKind.PROJECT_CLEAR_OR_EXAM_STAGES -> {
+            "${quest.currentValue}/${quest.template.primaryTarget} · ${quest.secondaryCurrentValue}/${quest.template.secondaryTarget}"
+        }
+
+        else -> "${quest.currentValue}/${quest.template.primaryTarget}"
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.drawerPanel)
+            .border(width = 1.dp, color = colors.slateRaised, shape = RoundedCornerShape(16.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                PromiseStickerIcon(icon = icon, accentColor = accent, size = 22.dp)
+                PromiseText(
+                    text = quest.template.title,
+                    style = type.meta.copy(color = colors.paper),
+                    color = colors.paper,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                PromiseText(
+                    text = statusText,
+                    style = type.meta.copy(fontSize = 12.sp),
+                    color = if (quest.isCompleted) colors.mintSoft else colors.textSecondary,
+                    maxLines = 1,
+                )
+            }
+            PromiseProgressBar(
+                progress = quest.progressFraction,
+                fillColor = if (quest.isCompleted) colors.mint else accent,
+                height = 5.dp,
+            )
         }
     }
 }
@@ -473,6 +1070,7 @@ private fun SettingsScreen(
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
     val context = LocalContext.current
+    val scrollState = rememberScrollState()
     var showSignOutConfirm by remember { mutableStateOf(false) }
 
     BackHandler(enabled = showSignOutConfirm) {
@@ -492,9 +1090,9 @@ private fun SettingsScreen(
         is AuthState.SignedIn -> when (val sync = state.syncStatus) {
             SyncStatus.Syncing -> "Backing up..."
             is SyncStatus.Idle -> "Backed up · ${auth.user.email ?: "Signed in"}"
-            is SyncStatus.OfflinePending -> "${sync.pendingCount} changes waiting for connection"
-            is SyncStatus.Error -> "Will retry automatically · ${sync.pendingCount} waiting"
-            SyncStatus.LocalOnly -> "Signed in · ${auth.user.email ?: "Cloud backup ready"}"
+            is SyncStatus.OfflinePending -> "${sync.pendingCount} changes pending"
+            is SyncStatus.Error -> "Retrying · ${sync.pendingCount} pending"
+            SyncStatus.LocalOnly -> "Signed in · ${auth.user.email ?: "Ready"}"
         }
     }
 
@@ -505,170 +1103,162 @@ private fun SettingsScreen(
                 onBack = onBack,
             )
 
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp),
-            ) {
-                PromisePromoCard(contentPadding = PaddingValues(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(colors.violetDeepTrack),
-                            contentAlignment = Alignment.Center,
+            Box(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(scrollState)
+                        .padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp),
+                ) {
+                    PromisePromoCard(contentPadding = PaddingValues(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            PromiseMinimalIcon(
-                                icon = MinimalIcon.Cloud,
-                                tint = colors.violetIcon,
-                                size = 24.dp,
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            PromiseText(text = "Cloud backup", style = type.title)
-                            PromiseText(
-                                text = syncSubtitle,
-                                style = type.body,
-                                color = colors.textSecondary,
-                            )
-                        }
-                        PromiseSecondaryButton(
-                            text = if (state.syncStatus is SyncStatus.Syncing) "..." else "Sync",
-                            onClick = onSyncNow,
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(PromiseLayout.sectionGap))
-                PromiseText(
-                    text = "YOU",
-                    style = type.overlineCaps,
-                    color = colors.textTertiary,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
-                val accountClick: () -> Unit = when (state.authState) {
-                    is AuthState.SignedIn -> ({ showSignOutConfirm = true })
-                    AuthState.SignedOut -> ({ onSignIn(context) })
-                    is AuthState.Unavailable -> onSyncNow
-                }
-                PromiseOutlinedCard(onClick = accountClick) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        PromiseMinimalIcon(icon = MinimalIcon.User, size = 24.dp)
-                        Column(modifier = Modifier.weight(1f)) {
-                            val user = (state.authState as? AuthState.SignedIn)?.user
-                            PromiseText(
-                                text = user?.displayName ?: "Google account",
-                                style = type.title,
-                            )
-                            PromiseText(
-                                text = when (state.authState) {
-                                    is AuthState.SignedIn -> "${user?.email ?: "Signed in"} · Tap to sign out"
-                                    AuthState.SignedOut -> "Tap to sign in with Google"
-                                    is AuthState.Unavailable -> "Cloud backup unavailable"
-                                },
-                                style = type.body,
-                                color = colors.textSecondary,
-                            )
-                        }
-                        PromiseMinimalIcon(icon = MinimalIcon.ChevronRight, tint = colors.textSecondary, size = 20.dp)
-                    }
-                }
-
-                Spacer(Modifier.height(PromiseLayout.sectionGap))
-                PromiseText(
-                    text = "APP",
-                    style = type.overlineCaps,
-                    color = colors.textTertiary,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
-                SettingToggleCard(
-                    icon = MinimalIcon.Haptic,
-                    title = "Haptic feedback",
-                    checked = state.preferences.hapticFeedbackEnabled,
-                    onCheckedChange = onToggleHaptics,
-                )
-                Spacer(Modifier.height(PromiseLayout.cardGap))
-                val soundPlayer = PromiseTheme.soundPlayer
-                SettingToggleCard(
-                    icon = MinimalIcon.Volume,
-                    title = "Sound effects",
-                    checked = state.preferences.soundEffectsEnabled,
-                    onCheckedChange = { enabled ->
-                        onToggleSounds(enabled)
-                        if (enabled) {
-                            soundPlayer.play(PromiseSoundCue.TASK_COMPLETE)
-                        }
-                    },
-                )
-
-                Spacer(Modifier.height(PromiseLayout.sectionGap))
-                PromiseText(
-                    text = "QA & TESTING",
-                    style = type.overlineCaps,
-                    color = colors.textTertiary,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
-                SettingToggleCard(
-                    icon = MinimalIcon.Swap,
-                    title = "Test mode",
-                    checked = state.testMode.testModeEnabled,
-                    onCheckedChange = onToggleTestMode,
-                )
-
-                AnimatedVisibility(visible = state.testMode.testModeEnabled) {
-                    Column {
-                        Spacer(Modifier.height(PromiseLayout.cardGap))
-                        val offsetText = when {
-                            state.testMode.dayOffsetDays > 0 -> " · Clock +${state.testMode.dayOffsetDays}d"
-                            state.testMode.dayOffsetDays < 0 -> " · Clock ${state.testMode.dayOffsetDays}d"
-                            else -> ""
-                        }
-                        PromisePromoCard(
-                            onClick = onOpenTestLab,
-                            contentPadding = PaddingValues(16.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.violetDeepTrack),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                PromiseStickerIcon(
-                                    icon = StickerIcon.Flask,
-                                    accentColor = colors.mint,
-                                    size = 38.dp,
+                                PromiseMinimalIcon(
+                                    icon = MinimalIcon.Cloud,
+                                    tint = colors.violetIcon,
+                                    size = 24.dp,
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    PromiseText(text = "Open QA Lab", style = type.title)
-                                    PromiseText(
-                                        text = "Simulate streaks, ranks, rollover & screens$offsetText",
-                                        style = type.body,
-                                        color = colors.textSecondary,
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                PromiseText(text = "Cloud backup", style = type.title)
+                                PromiseText(
+                                    text = syncSubtitle,
+                                    style = type.body,
+                                    color = colors.textSecondary,
+                                )
+                            }
+                            PromiseSecondaryButton(
+                                text = if (state.syncStatus is SyncStatus.Syncing) "..." else "Sync",
+                                onClick = onSyncNow,
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(PromiseLayout.sectionGap))
+                    PromiseSectionHeader(title = "Account")
+                    Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+                    val accountClick: () -> Unit = when (state.authState) {
+                        is AuthState.SignedIn -> ({ showSignOutConfirm = true })
+                        AuthState.SignedOut -> ({ onSignIn(context) })
+                        is AuthState.Unavailable -> onSyncNow
+                    }
+                    PromiseOutlinedCard(onClick = accountClick) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            PromiseMinimalIcon(icon = MinimalIcon.User, size = 24.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                val user = (state.authState as? AuthState.SignedIn)?.user
+                                PromiseText(
+                                    text = user?.displayName ?: "Google account",
+                                    style = type.title,
+                                )
+                                PromiseText(
+                                    text = when (state.authState) {
+                                        is AuthState.SignedIn -> user?.email ?: "Signed in"
+                                        AuthState.SignedOut -> "Sign in with Google"
+                                        is AuthState.Unavailable -> "Cloud backup unavailable"
+                                    },
+                                    style = type.body,
+                                    color = colors.textSecondary,
+                                )
+                            }
+                            PromiseMinimalIcon(icon = MinimalIcon.ChevronRight, tint = colors.textSecondary, size = 20.dp)
+                        }
+                    }
+
+                    Spacer(Modifier.height(PromiseLayout.sectionGap))
+                    PromiseSectionHeader(title = "Preferences")
+                    Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+                    SettingToggleCard(
+                        icon = MinimalIcon.Haptic,
+                        title = "Haptic feedback",
+                        checked = state.preferences.hapticFeedbackEnabled,
+                        onCheckedChange = onToggleHaptics,
+                    )
+                    Spacer(Modifier.height(PromiseLayout.cardGap))
+                    val soundPlayer = PromiseTheme.soundPlayer
+                    SettingToggleCard(
+                        icon = MinimalIcon.Volume,
+                        title = "Sound effects",
+                        checked = state.preferences.soundEffectsEnabled,
+                        onCheckedChange = { enabled ->
+                            onToggleSounds(enabled)
+                            if (enabled) {
+                                soundPlayer.play(PromiseSoundCue.TASK_COMPLETE)
+                            }
+                        },
+                    )
+
+                    Spacer(Modifier.height(PromiseLayout.sectionGap))
+                    PromiseSectionHeader(title = "QA & Testing")
+                    Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+                    SettingToggleCard(
+                        icon = MinimalIcon.Swap,
+                        title = "Test mode",
+                        checked = state.testMode.testModeEnabled,
+                        onCheckedChange = onToggleTestMode,
+                    )
+
+                    AnimatedVisibility(visible = state.testMode.testModeEnabled) {
+                        Column {
+                            Spacer(Modifier.height(PromiseLayout.cardGap))
+                            val offsetText = when {
+                                state.testMode.dayOffsetDays > 0 -> "Clock +${state.testMode.dayOffsetDays}d"
+                                state.testMode.dayOffsetDays < 0 -> "Clock ${state.testMode.dayOffsetDays}d"
+                                else -> "Live clock"
+                            }
+                            PromisePromoCard(
+                                onClick = onOpenTestLab,
+                                contentPadding = PaddingValues(16.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    PromiseStickerIcon(
+                                        icon = StickerIcon.Flask,
+                                        accentColor = colors.mint,
+                                        size = 38.dp,
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        PromiseText(text = "Open QA Lab", style = type.title)
+                                        PromiseText(
+                                            text = offsetText,
+                                            style = type.body,
+                                            color = colors.textSecondary,
+                                        )
+                                    }
+                                    PromiseMinimalIcon(
+                                        icon = MinimalIcon.ChevronRight,
+                                        tint = colors.textSecondary,
+                                        size = 20.dp,
                                     )
                                 }
-                                PromiseMinimalIcon(
-                                    icon = MinimalIcon.ChevronRight,
-                                    tint = colors.textSecondary,
-                                    size = 20.dp,
-                                )
                             }
                         }
                     }
+
+                    Spacer(Modifier.height(32.dp))
                 }
 
-                Spacer(Modifier.height(28.dp))
+                PromiseBottomScrollFade(
+                    visible = scrollState.canScrollForward,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
             }
         }
 
@@ -694,7 +1284,7 @@ private fun SettingsScreen(
             )
             Spacer(Modifier.height(8.dp))
             PromiseText(
-                text = "Your tasks, streaks, and study logs stay saved on this device, but cloud backup will pause until you sign back in.",
+                text = "Local data stays on this device, and cloud backup pauses until you sign in again.",
                 style = type.body,
                 color = colors.textSecondary,
             )

@@ -135,7 +135,7 @@ private fun AddTaskSheetContent(
     Spacer(Modifier.height(14.dp))
 
     PromiseSegmentedPair(
-        leftLabel = "Signal",
+        leftLabel = "Signal ($occupiedSignalSlots/$maxSignalSlots)",
         rightLabel = "Noise",
         isLeftSelected = isSignal,
         onSelectLeft = { onIntent(TodayIntent.SelectDraftKind(TaskKind.SIGNAL)) },
@@ -156,23 +156,16 @@ private fun AddTaskSheetContent(
         },
     )
 
-    Spacer(Modifier.height(12.dp))
-
-    PromiseText(
-        text = if (isSignal) {
-            if (signalFull) {
-                "Slots full ($occupiedSignalSlots/$maxSignalSlots) · Submitting lets you replace one or add as Noise"
-            } else {
-                "High-leverage task · +${XpEconomy.SIGNAL_TASK_XP} XP · $occupiedSignalSlots of $maxSignalSlots slots used"
-            }
-        } else {
-            "Maintenance or busywork · +${XpEconomy.NOISE_TASK_XP} XP · Unlimited"
-        },
-        style = type.body,
-        color = if (isSignal && signalFull) colors.streakOrange else colors.textSecondary,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-    )
+    if (isSignal && signalFull) {
+        Spacer(Modifier.height(10.dp))
+        PromiseText(
+            text = "Signal slots full · Replace one or add as Noise",
+            style = type.meta,
+            color = colors.streakOrange,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 
     Spacer(Modifier.height(18.dp))
 

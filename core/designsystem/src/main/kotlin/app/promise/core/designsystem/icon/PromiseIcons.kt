@@ -66,6 +66,9 @@ enum class MinimalIcon {
     Swap,
     Cloud,
     Minus,
+    Book,
+    Timer,
+    SunRoutine,
 }
 
 /**
@@ -390,6 +393,18 @@ fun PromiseMinimalIcon(
                     "C3.9 11.5 2.8 12.9 2.8 14.6C2.8 16.6 4.7 18.2 7.2 18.2Z",
             )
             MinimalIcon.Minus -> parseAll("M5.5 12H18.5")
+            MinimalIcon.Book -> parseAll(
+                "M3.8 6.8C3.8 5.4 5 4.6 7.2 4.6C9.3 4.6 11 5.2 12 6.4C13 5.2 14.7 4.6 16.8 4.6C19 4.6 20.2 5.4 20.2 6.8V17.4C20.2 18.7 19.1 19.4 17 19.4C14.8 19.4 13.1 19.8 12 20.6C10.9 19.8 9.2 19.4 7 19.4C4.9 19.4 3.8 18.7 3.8 17.4Z",
+                "M12 6.5V20.3",
+            )
+            MinimalIcon.Timer -> parseAll(
+                "M12 6A7.2 7.2 0 1 0 12 20.4A7.2 7.2 0 1 0 12 6Z",
+                "M12 9.6V13.2L14.5 14.8M9.4 3.2H14.6",
+            )
+            MinimalIcon.SunRoutine -> parseAll(
+                "M12 7.8A4.2 4.2 0 1 0 12 16.2A4.2 4.2 0 1 0 12 7.8Z",
+                "M12 3.2V5M12 19V20.8M3.2 12H5M19 12H20.8M5.8 5.8L7.1 7.1M16.9 16.9L18.2 18.2M18.2 5.8L16.9 7.1M7.1 16.9L5.8 18.2",
+            )
         }
     }
 

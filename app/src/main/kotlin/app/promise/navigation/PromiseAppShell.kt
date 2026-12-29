@@ -276,7 +276,6 @@ fun PromiseAppShell(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .windowInsetsPadding(WindowInsets.statusBars)
                             .windowInsetsPadding(WindowInsets.navigationBars),
                     ) {
                         AnimatedContent(
@@ -296,75 +295,87 @@ fun PromiseAppShell(
                         ) { currentOverlay ->
                             when (currentOverlay) {
                                 OverlayScreen.Settings -> {
-                                    SettingsScreen(
-                                        state = shellState,
-                                        onBack = { overlay = OverlayScreen.None },
-                                        onToggleHaptics = viewModel::setHapticFeedback,
-                                        onToggleSounds = viewModel::setSoundEffects,
-                                        onToggleTestMode = viewModel::setTestModeEnabled,
-                                        onOpenTestLab = { overlay = OverlayScreen.TestMode },
-                                        onSyncNow = viewModel::triggerManualSync,
-                                        onSignIn = viewModel::signInWithGoogle,
-                                        onSignOut = viewModel::signOut,
-                                        onDismissAuthMessage = viewModel::dismissAuthMessage,
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .windowInsetsPadding(WindowInsets.statusBars),
+                                    ) {
+                                        SettingsScreen(
+                                            state = shellState,
+                                            onBack = { overlay = OverlayScreen.None },
+                                            onToggleHaptics = viewModel::setHapticFeedback,
+                                            onToggleSounds = viewModel::setSoundEffects,
+                                            onToggleTestMode = viewModel::setTestModeEnabled,
+                                            onOpenTestLab = { overlay = OverlayScreen.TestMode },
+                                            onSyncNow = viewModel::triggerManualSync,
+                                            onSignIn = viewModel::signInWithGoogle,
+                                            onSignOut = viewModel::signOut,
+                                            onDismissAuthMessage = viewModel::dismissAuthMessage,
+                                        )
+                                    }
                                 }
 
                                 OverlayScreen.TestMode -> {
-                                    TestModeScreen(
-                                        snapshot = shellState.testMode,
-                                        feedback = shellState.testModeFeedback,
-                                        isBusy = shellState.isTestActionRunning,
-                                        onBack = { overlay = OverlayScreen.Settings },
-                                        onDismissFeedback = viewModel::dismissTestModeFeedback,
-                                        onJumpToScreen = { destination ->
-                                            when (destination) {
-                                                TestJumpDestination.Today -> {
-                                                    selectedTab = NavTabIcon.TodayFlame
-                                                    overlay = OverlayScreen.None
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .windowInsetsPadding(WindowInsets.statusBars),
+                                    ) {
+                                        TestModeScreen(
+                                            snapshot = shellState.testMode,
+                                            feedback = shellState.testModeFeedback,
+                                            isBusy = shellState.isTestActionRunning,
+                                            onBack = { overlay = OverlayScreen.Settings },
+                                            onDismissFeedback = viewModel::dismissTestModeFeedback,
+                                            onJumpToScreen = { destination ->
+                                                when (destination) {
+                                                    TestJumpDestination.Today -> {
+                                                        selectedTab = NavTabIcon.TodayFlame
+                                                        overlay = OverlayScreen.None
+                                                    }
+                                                    TestJumpDestination.Routines -> {
+                                                        selectedTab = NavTabIcon.TodayFlame
+                                                        overlay = OverlayScreen.None
+                                                        routinesSheetOpen = true
+                                                    }
+                                                    TestJumpDestination.Study -> {
+                                                        selectedTab = NavTabIcon.StudyBook
+                                                        overlay = OverlayScreen.None
+                                                    }
+                                                    TestJumpDestination.FocusTimer -> {
+                                                        focusTimerTrigger++
+                                                        selectedTab = NavTabIcon.StudyBook
+                                                        overlay = OverlayScreen.None
+                                                    }
+                                                    TestJumpDestination.Projects -> {
+                                                        selectedTab = NavTabIcon.ProjectsTarget
+                                                        overlay = OverlayScreen.None
+                                                    }
+                                                    TestJumpDestination.Progress -> {
+                                                        selectedTab = NavTabIcon.ProgressTrophy
+                                                        overlay = OverlayScreen.None
+                                                    }
                                                 }
-                                                TestJumpDestination.Routines -> {
-                                                    selectedTab = NavTabIcon.TodayFlame
-                                                    overlay = OverlayScreen.None
-                                                    routinesSheetOpen = true
-                                                }
-                                                TestJumpDestination.Study -> {
-                                                    selectedTab = NavTabIcon.StudyBook
-                                                    overlay = OverlayScreen.None
-                                                }
-                                                TestJumpDestination.FocusTimer -> {
-                                                    focusTimerTrigger++
-                                                    selectedTab = NavTabIcon.StudyBook
-                                                    overlay = OverlayScreen.None
-                                                }
-                                                TestJumpDestination.Projects -> {
-                                                    selectedTab = NavTabIcon.ProjectsTarget
-                                                    overlay = OverlayScreen.None
-                                                }
-                                                TestJumpDestination.Progress -> {
-                                                    selectedTab = NavTabIcon.ProgressTrophy
-                                                    overlay = OverlayScreen.None
-                                                }
-                                            }
-                                        },
-                                        onAdvanceDays = viewModel::advanceDaysAndRollover,
-                                        onJumpNextSaturday = viewModel::jumpToNextSaturdayAndRollover,
-                                        onResetClock = viewModel::resetClockToLive,
-                                        onQualifyNormalStreak = viewModel::qualifyNormalStreakToday,
-                                        onQualifySuperStreak = viewModel::qualifySuperStreakToday,
-                                        onSetStreakDays = viewModel::setMainStreakDays,
-                                        onSetFreezes = viewModel::setFreezeWallets,
-                                        onToggleBooster = viewModel::toggle2xBooster,
-                                        onGrantXp = viewModel::grantTestXp,
-                                        onJumpNextRank = viewModel::jumpToNextRank,
-                                        onCompleteWeeklyQuests = viewModel::completeAllWeeklyQuests,
-                                        onPreviewRankUp = viewModel::previewRankUp,
-                                        onPreviewAchievement = viewModel::previewAchievement,
-                                        onPreviewProjectCleared = viewModel::previewProjectCleared,
-                                        onPreviewWeeklyChest = viewModel::previewWeeklyChest,
-                                        onSeedDemoWorkspace = viewModel::seedFullDemoWorkspace,
-                                        onWipeLocalData = viewModel::wipeAllLocalData,
-                                    )
+                                            },
+                                            onAdvanceDays = viewModel::advanceDaysAndRollover,
+                                            onJumpNextSaturday = viewModel::jumpToNextSaturdayAndRollover,
+                                            onResetClock = viewModel::resetClockToLive,
+                                            onQualifyNormalStreak = viewModel::qualifyNormalStreakToday,
+                                            onQualifySuperStreak = viewModel::qualifySuperStreakToday,
+                                            onSetStreakDays = viewModel::setMainStreakDays,
+                                            onSetFreezes = viewModel::setFreezeWallets,
+                                            onToggleBooster = viewModel::toggle2xBooster,
+                                            onGrantXp = viewModel::grantTestXp,
+                                            onJumpNextRank = viewModel::jumpToNextRank,
+                                            onCompleteWeeklyQuests = viewModel::completeAllWeeklyQuests,
+                                            onPreviewRankUp = viewModel::previewRankUp,
+                                            onPreviewAchievement = viewModel::previewAchievement,
+                                            onPreviewProjectCleared = viewModel::previewProjectCleared,
+                                            onPreviewWeeklyChest = viewModel::previewWeeklyChest,
+                                            onSeedDemoWorkspace = viewModel::seedFullDemoWorkspace,
+                                            onWipeLocalData = viewModel::wipeAllLocalData,
+                                        )
+                                    }
                                 }
 
                                 OverlayScreen.None -> {
@@ -387,15 +398,20 @@ fun PromiseAppShell(
                                                                 selectedTab = NavTabIcon.StudyBook
                                                             },
                                                             openAddTaskRequestId = openAddTaskRequestId,
+                                                            modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars),
                                                         )
 
                                                         NavTabIcon.StudyBook -> StudyRoute(
                                                             openFocusTimerRequestId = focusTimerTrigger,
                                                             openBooksRequestId = openBooksRequestId,
                                                             onFocusTimerVisibilityChanged = { isFocusTimerVisible = it },
+                                                            modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars),
                                                         )
 
-                                                        NavTabIcon.ProjectsTarget -> ProjectsRoute()
+                                                        NavTabIcon.ProjectsTarget -> ProjectsRoute(
+                                                            modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars),
+                                                        )
+
                                                         NavTabIcon.ProgressTrophy -> ProgressRoute(
                                                             profileName = profileName,
                                                         )

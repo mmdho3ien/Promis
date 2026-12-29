@@ -11,9 +11,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -31,7 +28,6 @@ import androidx.compose.ui.unit.dp
 import app.promise.core.designsystem.component.PromiseInfoRow
 import app.promise.core.designsystem.component.PromisePrimaryButton
 import app.promise.core.designsystem.component.PromiseProgressBar
-import app.promise.core.designsystem.component.PromiseRankCrest
 import app.promise.core.designsystem.component.PromiseSecondaryButton
 import app.promise.core.designsystem.component.PromiseSheetHeader
 import app.promise.core.designsystem.component.PromiseSheetModal
@@ -46,7 +42,6 @@ import app.promise.core.domain.achievement.AchievementProgress
 import app.promise.core.domain.model.StreakState
 import app.promise.core.domain.quest.ActiveWeeklyQuest
 import app.promise.core.domain.quest.QuestTier
-import app.promise.core.domain.rank.RankLadder
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -81,11 +76,6 @@ internal fun ProgressModalHost(
 
             is ProgressModal.AchievementDetail -> AchievementDetailSheetContent(
                 progress = active.progress,
-                onClose = { onIntent(ProgressIntent.DismissModal) },
-            )
-
-            ProgressModal.RankLadderOverview -> RankLadderOverviewSheetContent(
-                totalXp = state.overview?.rankProgress?.totalXp ?: 0,
                 onClose = { onIntent(ProgressIntent.DismissModal) },
             )
 
@@ -249,83 +239,6 @@ private fun ColumnScope.AchievementDetailSheetContent(
                         PromiseMinimalIcon(
                             icon = MinimalIcon.Check,
                             tint = accent,
-                            size = 20.dp,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ColumnScope.RankLadderOverviewSheetContent(
-    totalXp: Int,
-    onClose: () -> Unit,
-) {
-    val colors = PromiseTheme.colors
-    val type = PromiseTheme.typography
-    val currentRank = remember(totalXp) { RankLadder.rankForXp(totalXp) }
-    val currentIndex = remember(currentRank.level) {
-        RankLadder.orderedTiers.indexOfFirst { it.level == currentRank.level }.coerceAtLeast(0)
-    }
-    val listState = rememberLazyListState(
-        initialFirstVisibleItemIndex = (currentIndex - 1).coerceAtLeast(0),
-    )
-
-    PromiseSheetHeader(
-        title = "Rank Ladder",
-        onClose = onClose,
-    )
-    Spacer(Modifier.height(6.dp))
-    PromiseText(
-        text = "${formatXpInt(totalXp)} total XP earned · Rank ${currentRank.level} ${currentRank.displayName}",
-        style = type.body,
-        color = colors.textSecondary,
-    )
-    Spacer(Modifier.height(14.dp))
-
-    LazyColumn(
-        state = listState,
-        modifier = Modifier
-            .fillMaxWidth()
-            .weight(1f, fill = false),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        items(RankLadder.orderedTiers, key = { it.level }) { tier ->
-            val isCurrent = tier.level == currentRank.level
-            val reached = totalXp >= tier.requiredXp
-            PromiseInfoRow(
-                fillColor = if (isCurrent) colors.violetDeep else colors.inkNight,
-                borderColor = if (isCurrent) colors.violet else colors.slateRaised,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    PromiseRankCrest(rankLevel = tier.level, size = 36.dp)
-                    Column(modifier = Modifier.weight(1f)) {
-                        PromiseText(
-                            text = "Rank ${tier.level} · ${tier.displayName}",
-                            style = type.title,
-                            color = if (reached) colors.paper else colors.textSecondary,
-                        )
-                        PromiseText(
-                            text = if (isCurrent) {
-                                "Current rank · ${formatXpInt(tier.requiredXp)} XP"
-                            } else {
-                                "${formatXpInt(tier.requiredXp)} XP required"
-                            },
-                            style = type.meta,
-                            color = if (isCurrent) colors.paper else colors.textSecondary,
-                        )
-                    }
-                    if (reached) {
-                        PromiseMinimalIcon(
-                            icon = MinimalIcon.Check,
-                            tint = if (isCurrent) colors.paper else colors.mint,
                             size = 20.dp,
                         )
                     }

@@ -108,10 +108,6 @@ class ProgressViewModel @Inject constructor(
             ProgressIntent.DismissToast -> localState.update { it.copy(toast = null) }
             ProgressIntent.RefreshDate -> refreshDate()
 
-            ProgressIntent.OpenRankLadder -> localState.update {
-                it.copy(activeModal = ProgressModal.RankLadderOverview)
-            }
-
             ProgressIntent.OpenFreezeInfo -> localState.update {
                 it.copy(activeModal = ProgressModal.FreezeWalletsInfo)
             }

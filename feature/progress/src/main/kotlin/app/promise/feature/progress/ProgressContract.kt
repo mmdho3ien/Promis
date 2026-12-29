@@ -23,7 +23,6 @@ sealed interface ProgressModal {
     data object None : ProgressModal
     data class ConfirmReroll(val quest: ActiveWeeklyQuest) : ProgressModal
     data class AchievementDetail(val progress: AchievementProgress) : ProgressModal
-    data object RankLadderOverview : ProgressModal
     data object FreezeWalletsInfo : ProgressModal
 }
 
@@ -64,7 +63,6 @@ sealed interface ProgressIntent {
     data object DismissToast : ProgressIntent
     data object RefreshDate : ProgressIntent
 
-    data object OpenRankLadder : ProgressIntent
     data object OpenFreezeInfo : ProgressIntent
 
     data class OpenRerollQuest(val tier: QuestTier) : ProgressIntent

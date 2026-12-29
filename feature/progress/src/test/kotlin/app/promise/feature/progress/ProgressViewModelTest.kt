@@ -161,12 +161,8 @@ class ProgressViewModelTest {
     }
 
     @Test
-    fun `opening Rank Ladder Freeze Info and Achievement Detail modals work cleanly`() = runTest {
+    fun `opening Freeze Info and Achievement Detail modals work cleanly`() = runTest {
         val vm = createStartedVm()
-
-        vm.onIntent(ProgressIntent.OpenRankLadder)
-        advanceUntilIdle()
-        assertThat(vm.uiState.value.activeModal).isEqualTo(ProgressModal.RankLadderOverview)
 
         vm.onIntent(ProgressIntent.OpenFreezeInfo)
         advanceUntilIdle()
@@ -181,7 +177,7 @@ class ProgressViewModelTest {
     @Test
     fun `HandleBack dismisses active modal cleanly`() = runTest {
         val vm = createStartedVm()
-        vm.onIntent(ProgressIntent.OpenRankLadder)
+        vm.onIntent(ProgressIntent.OpenFreezeInfo)
         advanceUntilIdle()
         assertThat(vm.uiState.value.hasActiveOverlay).isTrue()
 

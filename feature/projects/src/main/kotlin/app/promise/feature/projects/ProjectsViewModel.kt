@@ -67,7 +67,7 @@ class ProjectsViewModel @Inject constructor(
             val syncedModal = when (val modal = local.activeModal) {
                 is ProjectsModal.TaskActions -> {
                     val fresh = allTasksById[modal.task.id]
-                    if (fresh != null) ProjectsModal.TaskActions(fresh) else ProjectsModal.None
+                    if (fresh != null) modal.copy(task = fresh) else ProjectsModal.None
                 }
 
                 is ProjectsModal.SignalSlotsFull -> {
@@ -132,7 +132,13 @@ class ProjectsViewModel @Inject constructor(
                 it.copy(colorHex = intent.colorHex)
             }
             is ProjectsIntent.SelectCreateProjectDeadlineOffset -> updateModal<ProjectsModal.CreateProject> {
-                it.copy(deadlineOffsetDays = intent.days)
+                it.copy(deadlineOffsetDays = intent.days, customDeadlineDate = null, showDatePicker = false)
+            }
+            is ProjectsIntent.SelectCreateProjectCustomDate -> updateModal<ProjectsModal.CreateProject> {
+                it.copy(customDeadlineDate = intent.date, deadlineOffsetDays = null, showDatePicker = false)
+            }
+            is ProjectsIntent.ToggleCreateProjectDatePicker -> updateModal<ProjectsModal.CreateProject> {
+                it.copy(showDatePicker = intent.show)
             }
             ProjectsIntent.SubmitCreateProject -> submitCreateProject()
 
@@ -145,7 +151,10 @@ class ProjectsViewModel @Inject constructor(
                 it.copy(colorHex = intent.colorHex)
             }
             is ProjectsIntent.SelectEditProjectDeadline -> updateModal<ProjectsModal.EditProject> {
-                it.copy(deadlineDate = intent.date)
+                it.copy(deadlineDate = intent.date, showDatePicker = false)
+            }
+            is ProjectsIntent.ToggleEditProjectDatePicker -> updateModal<ProjectsModal.EditProject> {
+                it.copy(showDatePicker = intent.show)
             }
             ProjectsIntent.SubmitEditProject -> submitEditProject()
             is ProjectsIntent.DeleteProject -> deleteProject(intent.projectId)
@@ -164,8 +173,12 @@ class ProjectsViewModel @Inject constructor(
 
             is ProjectsIntent.ToggleTaskCompletion -> toggleTaskCompletion(intent.taskId)
             is ProjectsIntent.OpenTaskActions -> localState.update {
-                it.copy(activeModal = ProjectsModal.TaskActions(intent.task))
+                it.copy(activeModal = ProjectsModal.TaskActions(task = intent.task, draftTitle = intent.task.title))
             }
+            is ProjectsIntent.UpdateEditTaskTitle -> updateModal<ProjectsModal.TaskActions> {
+                it.copy(draftTitle = intent.value, validationError = null)
+            }
+            ProjectsIntent.SaveEditTaskTitle -> saveEditTaskTitle()
             is ProjectsIntent.ToggleTaskKind -> toggleTaskKind(intent.taskId)
             is ProjectsIntent.PushTaskToToday -> pushTaskToToday(intent.taskId)
             is ProjectsIntent.ConfirmPushTaskAsNoise -> confirmPushTaskAsNoise(intent.taskId)
@@ -175,8 +188,17 @@ class ProjectsViewModel @Inject constructor(
 
     private fun handleBack() {
         val current = localState.value
+        val modal = current.activeModal
         when {
-            current.activeModal != ProjectsModal.None -> {
+            modal is ProjectsModal.CreateProject && modal.showDatePicker -> {
+                updateModal<ProjectsModal.CreateProject> { it.copy(showDatePicker = false) }
+            }
+
+            modal is ProjectsModal.EditProject && modal.showDatePicker -> {
+                updateModal<ProjectsModal.EditProject> { it.copy(showDatePicker = false) }
+            }
+
+            modal != ProjectsModal.None -> {
                 localState.update { it.copy(activeModal = ProjectsModal.None) }
             }
 
@@ -193,7 +215,8 @@ class ProjectsViewModel @Inject constructor(
             updateModal<ProjectsModal.CreateProject> { it.copy(validationError = "Enter a project name") }
             return
         }
-        val deadline = modal.deadlineOffsetDays?.let { dayClock.logicalDateAt().plusDays(it.toLong()) }
+        val deadline = modal.customDeadlineDate
+            ?: modal.deadlineOffsetDays?.let { dayClock.logicalDateAt().plusDays(it.toLong()) }
         viewModelScope.launch {
             val created = projectRepository.createProject(
                 name = trimmed,
@@ -319,6 +342,35 @@ class ProjectsViewModel @Inject constructor(
                 is AddTodayTaskResult.SignalSlotsFull -> {
                     localState.update { it.copy(activeModal = ProjectsModal.None) }
                     emitToast("Could not add task to Today", ProjectsToastTone.WARNING)
+                }
+            }
+        }
+    }
+
+    private fun saveEditTaskTitle() {
+        val modal = localState.value.activeModal as? ProjectsModal.TaskActions ?: return
+        val trimmed = modal.draftTitle.trim()
+        if (trimmed.isEmpty()) {
+            updateModal<ProjectsModal.TaskActions> { it.copy(validationError = "Enter a task title") }
+            return
+        }
+        if (trimmed == modal.task.title) {
+            localState.update { it.copy(activeModal = ProjectsModal.None) }
+            return
+        }
+        viewModelScope.launch {
+            when (projectRepository.updateProjectTask(modal.task.id, trimmed, modal.task.kind)) {
+                is ToggleProjectTaskKindResult.Updated -> {
+                    localState.update { it.copy(activeModal = ProjectsModal.None) }
+                    emitToast("Task updated", ProjectsToastTone.INFO)
+                }
+
+                is ToggleProjectTaskKindResult.BlockedByTodaySignalCap -> {
+                    localState.update { it.copy(activeModal = ProjectsModal.None) }
+                }
+
+                ToggleProjectTaskKindResult.NotFound -> {
+                    localState.update { it.copy(activeModal = ProjectsModal.None) }
                 }
             }
         }

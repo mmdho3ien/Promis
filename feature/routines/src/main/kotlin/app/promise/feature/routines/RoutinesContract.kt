@@ -65,4 +65,5 @@ sealed interface RoutinesIntent {
     data class DeleteRoutine(val routineId: String) : RoutinesIntent
     data object DismissModal : RoutinesIntent
     data object DismissToast : RoutinesIntent
+    data object RefreshDate : RoutinesIntent
 }

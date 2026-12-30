@@ -1,14 +1,10 @@
 package app.promise.feature.study
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,43 +15,58 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.promise.core.data.repository.ExamWithReadiness
-import app.promise.core.designsystem.component.PromiseBookTile
+import app.promise.core.designsystem.component.PromiseBottomScrollFade
 import app.promise.core.designsystem.component.PromiseChip
+import app.promise.core.designsystem.component.PromiseCompactPrimaryButton
 import app.promise.core.designsystem.component.PromiseCompletionRing
 import app.promise.core.designsystem.component.PromiseFeedbackPill
 import app.promise.core.designsystem.component.PromiseOutlinedCard
+import app.promise.core.designsystem.component.PromisePrimaryButton
 import app.promise.core.designsystem.component.PromiseProgressBar
 import app.promise.core.designsystem.component.PromisePromoCard
 import app.promise.core.designsystem.component.PromiseSecondaryButton
+import app.promise.core.designsystem.component.PromiseSectionHeader
 import app.promise.core.designsystem.component.PromiseText
+import app.promise.core.designsystem.component.PromiseToastHost
 import app.promise.core.designsystem.icon.MinimalIcon
 import app.promise.core.designsystem.icon.PromiseFlatBoltIcon
 import app.promise.core.designsystem.icon.PromiseMinimalIcon
 import app.promise.core.designsystem.icon.PromiseStickerIcon
 import app.promise.core.designsystem.icon.StickerIcon
+import app.promise.core.designsystem.sound.PromiseSoundCue
+import app.promise.core.designsystem.theme.PromiseLayout
+import app.promise.core.designsystem.theme.PromiseLedge
+import app.promise.core.designsystem.theme.PromiseShapes
 import app.promise.core.designsystem.theme.PromiseTheme
 import app.promise.core.domain.model.Homework
-import app.promise.core.domain.model.TimerMode
 import app.promise.core.domain.study.ExamReadinessPulse
-import app.promise.core.domain.xp.XpEconomy
 import app.promise.feature.study.timer.FocusTimerPhase
 import app.promise.feature.study.timer.formatTimerSeconds
 import kotlinx.coroutines.delay
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
 private val HOMEWORK_DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d")
@@ -63,18 +74,42 @@ private val HOMEWORK_DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPatter
 @Composable
 fun StudyRoute(
     openFocusTimerRequestId: Int = 0,
+    openBooksRequestId: Int = 0,
+    onFocusTimerVisibilityChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: StudyViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
+    LaunchedEffect(state.subView) {
+        onFocusTimerVisibilityChanged(state.subView == StudySubView.FocusTimer)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { onFocusTimerVisibilityChanged(false) }
+    }
+
+    LifecycleResumeEffect(Unit) {
+        viewModel.onIntent(StudyIntent.RefreshDate)
+        onPauseOrDispose {}
+    }
+
+    // Allow Today's Focus button and Drawer quick action to open Focus Timer seamlessly
     LaunchedEffect(openFocusTimerRequestId) {
         if (openFocusTimerRequestId > 0) {
             viewModel.onIntent(StudyIntent.OpenFocusTimer)
         }
     }
 
-    BackHandler(enabled = state.hasActiveOverlay) {
+    // Allow Drawer "Books" option to open Books bottom sheet seamlessly
+    LaunchedEffect(openBooksRequestId) {
+        if (openBooksRequestId > 0) {
+            viewModel.onIntent(StudyIntent.OpenBooksManager)
+        }
+    }
+
+    // PRD v1.3 §5: Back closes active modal first, then returns from ExamDetail/Score/Timer to Study Hub
+    BackHandler(enabled = state.activeModal != StudyModal.None || state.subView != StudySubView.Hub) {
         viewModel.onIntent(StudyIntent.HandleBack)
     }
 
@@ -101,24 +136,28 @@ fun StudyScreen(
     val colors = PromiseTheme.colors
 
     Box(modifier = modifier.fillMaxSize()) {
-        when (val sv = state.subView) {
+        when (val sub = state.subView) {
             StudySubView.Hub -> StudyHubContent(state = state, onIntent = onIntent)
 
             is StudySubView.ExamDetail -> {
-                val examItem = state.allExamsById[sv.examId]
+                val examItem = state.allExamsById[sub.examId]
                 if (examItem != null) {
-                    ExamDetailScreen(examWithReadiness = examItem, state = state, onIntent = onIntent)
+                    ExamDetailScreen(
+                        examWithReadiness = examItem,
+                        state = state,
+                        onIntent = onIntent,
+                    )
                 } else {
                     StudyHubContent(state = state, onIntent = onIntent)
                 }
             }
 
             is StudySubView.ExamScoreLogger -> {
-                val examItem = state.allExamsById[sv.examId]
+                val examItem = state.allExamsById[sub.examId]
                 if (examItem != null) {
                     ExamScoreLoggerScreen(
                         examWithReadiness = examItem,
-                        selectedScore = sv.selectedScore,
+                        selectedScore = sub.selectedScore,
                         onIntent = onIntent,
                     )
                 } else {
@@ -130,42 +169,38 @@ fun StudyScreen(
         }
 
         // Transient XP / Rank-Up / Warning Pill
-        AnimatedVisibility(
-            visible = state.toast != null,
-            enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(tween(150)),
-            exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(tween(150)),
+        PromiseToastHost(
+            toast = state.toast,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 80.dp),
-        ) {
-            state.toast?.let { toast ->
-                val accent = when (toast.tone) {
-                    StudyToastTone.XP_GAIN -> colors.xpBlue
-                    StudyToastTone.RANK_UP -> colors.sun
-                    StudyToastTone.REVOKED -> colors.rose
-                    StudyToastTone.WARNING -> colors.streakOrange
-                    StudyToastTone.INFO -> colors.paper
-                }
-                PromiseFeedbackPill(
-                    text = toast.message,
-                    accentColor = accent,
-                    leadingIcon = when (toast.tone) {
-                        StudyToastTone.XP_GAIN, StudyToastTone.REVOKED -> {
-                            { PromiseFlatBoltIcon(color = accent, size = 18.dp) }
-                        }
-
-                        StudyToastTone.RANK_UP -> {
-                            { PromiseStickerIcon(StickerIcon.Crown, colors.sun, size = 20.dp) }
-                        }
-
-                        StudyToastTone.WARNING -> {
-                            { PromiseStickerIcon(StickerIcon.Flame, colors.streakOrange, size = 18.dp) }
-                        }
-
-                        StudyToastTone.INFO -> null
-                    },
-                )
+                .padding(bottom = 84.dp),
+        ) { toast ->
+            val accent = when (toast.tone) {
+                StudyToastTone.XP_GAIN -> colors.xpBlue
+                StudyToastTone.RANK_UP -> colors.sun
+                StudyToastTone.REVOKED -> colors.rose
+                StudyToastTone.WARNING -> colors.streakOrange
+                StudyToastTone.INFO -> colors.paper
             }
+            PromiseFeedbackPill(
+                text = toast.message,
+                accentColor = accent,
+                leadingIcon = when (toast.tone) {
+                    StudyToastTone.XP_GAIN, StudyToastTone.REVOKED -> {
+                        { PromiseFlatBoltIcon(color = accent, size = 18.dp) }
+                    }
+
+                    StudyToastTone.RANK_UP -> {
+                        { PromiseStickerIcon(StickerIcon.Crown, colors.sun, size = 20.dp) }
+                    }
+
+                    StudyToastTone.WARNING -> {
+                        { PromiseStickerIcon(StickerIcon.Flame, colors.streakOrange, size = 18.dp) }
+                    }
+
+                    StudyToastTone.INFO -> null
+                },
+            )
         }
 
         StudyModalHost(state = state, onIntent = onIntent)
@@ -180,32 +215,28 @@ private fun StudyHubContent(
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
     val timer = state.timerState
-    val timerChipLabel = if (timer.isActiveSession) {
-        formatTimerSeconds(timer.displayedSeconds(state.nowElapsedMs))
-    } else if (timer.mode == TimerMode.POMODORO) {
-        "${timer.pomodoroWorkMinutes}:00"
-    } else {
-        "Timer"
-    }
+    val scrollState = rememberScrollState()
+    var showCompletedHomeworks by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        // Header: Display title on left, calm Slate Raised Books manager button on right
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp)
-                .padding(horizontal = 20.dp),
+                .height(PromiseLayout.topBarHeight)
+                .padding(horizontal = PromiseLayout.screenMargin),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PromiseText(text = "Study", style = type.display)
-            PromiseChip(
-                label = timerChipLabel,
-                onClick = { onIntent(StudyIntent.OpenFocusTimer) },
+            PromiseCompactPrimaryButton(
+                text = if (state.books.isEmpty()) "Books" else "Books (${state.books.size})",
+                onClick = { onIntent(StudyIntent.OpenBooksManager) },
                 leadingIcon = {
-                    PromiseStickerIcon(
-                        icon = StickerIcon.Clock,
-                        accentColor = if (timer.isTicking) colors.streakOrange else colors.xpBlue,
-                        size = 22.dp,
+                    PromiseMinimalIcon(
+                        icon = MinimalIcon.Book,
+                        tint = colors.paper,
+                        size = 15.dp,
                     )
                 },
             )
@@ -214,253 +245,302 @@ private fun StudyHubContent(
         if (state.isLoading) {
             StudyLoadingSkeleton(modifier = Modifier.weight(1f))
         } else {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.TopCenter,
             ) {
-                // Top callout banner: Awaiting Score takes priority (Style Board 02 · Study)
-                if (state.awaitingScoreExams.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        state.awaitingScoreExams.forEach { awaiting ->
-                            PromisePromoCard(contentPadding = PaddingValues(16.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                ) {
-                                    PromiseStickerIcon(
-                                        icon = StickerIcon.Cap,
-                                        accentColor = colors.violetIcon,
-                                        size = 38.dp,
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        PromiseText(
-                                            text = awaiting.exam.title,
-                                            style = type.title,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        PromiseText(
-                                            text = "Log your 1–20 score",
-                                            style = type.body,
-                                            color = colors.textSecondary,
-                                        )
-                                    }
-                                    PromiseSecondaryButton(
-                                        text = "Grade",
-                                        onClick = { onIntent(StudyIntent.OpenExamScoreLogger(awaiting.exam.id)) },
-                                    )
-                                }
-                            }
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = PromiseLayout.maxContentWidth)
+                        .fillMaxSize()
+                        .verticalScroll(scrollState)
+                        .padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp),
+                ) {
+                    // Priority callout banners: Active Focus Timer first, then at most 1 Awaiting Score card
+                    val hasActiveTimer = timer.isActiveSession
+                    val firstAwaiting = state.awaitingScoreExams.firstOrNull()
+                    val extraAwaitingCount = (state.awaitingScoreExams.size - 1).coerceAtLeast(0)
+
+                    if (hasActiveTimer) {
+                        val isDone = timer.phase == FocusTimerPhase.AWAITING_LOG
+                        val label = when {
+                            isDone -> "Session complete"
+                            timer.isInBreak -> "Break · ${formatTimerSeconds(timer.displayedSeconds(state.nowElapsedMs))}"
+                            else -> "Focusing · ${formatTimerSeconds(timer.displayedSeconds(state.nowElapsedMs))}"
                         }
-                    }
-                } else if (timer.isActiveSession) {
-                    val isDone = timer.phase == FocusTimerPhase.AWAITING_LOG
-                    val label = if (isDone) {
-                        "Session complete · Log XP"
-                    } else if (timer.isInBreak) {
-                        "Break · ${formatTimerSeconds(timer.displayedSeconds(state.nowElapsedMs))}"
-                    } else {
-                        "Focusing · ${formatTimerSeconds(timer.displayedSeconds(state.nowElapsedMs))}"
-                    }
-                    PromisePromoCard(contentPadding = PaddingValues(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        PromisePromoCard(
+                            onClick = { onIntent(StudyIntent.OpenFocusTimer) },
+                            contentPadding = PaddingValues(16.dp),
                         ) {
-                            PromiseStickerIcon(
-                                icon = StickerIcon.Clock,
-                                accentColor = if (isDone) colors.sun else colors.xpBlue,
-                                size = 38.dp,
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                PromiseText(text = label, style = type.title, maxLines = 1)
-                                PromiseText(
-                                    text = timer.target?.label ?: "Study Session",
-                                    style = type.body,
-                                    color = colors.textSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            PromiseSecondaryButton(
-                                text = if (isDone) "Log" else "Open",
-                                onClick = { onIntent(StudyIntent.OpenFocusTimer) },
-                            )
-                        }
-                    }
-                } else if (state.books.isEmpty()) {
-                    PromisePromoCard(contentPadding = PaddingValues(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            PromiseStickerIcon(icon = StickerIcon.Cap, accentColor = colors.violetIcon, size = 38.dp)
-                            Column(modifier = Modifier.weight(1f)) {
-                                PromiseText(text = "Focus Timer Ready", style = type.title)
-                                PromiseText(
-                                    text = "Add your first book to track sessions",
-                                    style = type.body,
-                                    color = colors.textSecondary,
-                                )
-                            }
-                            PromiseSecondaryButton(
-                                text = "Start",
-                                onClick = { onIntent(StudyIntent.OpenFocusTimer) },
-                            )
-                        }
-                    }
-                }
-
-                // Upcoming Exams
-                Spacer(Modifier.height(24.dp))
-                StudySectionRow(
-                    title = "Upcoming Exams",
-                    trailing = "+ New",
-                    onTrailingClick = { onIntent(StudyIntent.OpenCreateExam) },
-                )
-                Spacer(Modifier.height(10.dp))
-
-                if (state.upcomingExams.isEmpty()) {
-                    PromiseOutlinedCard(onClick = { onIntent(StudyIntent.OpenCreateExam) }) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            PromiseStickerIcon(icon = StickerIcon.Flask, accentColor = colors.mint, size = 32.dp)
-                            Column(modifier = Modifier.weight(1f)) {
-                                PromiseText(text = "Create your first 3-stage exam", style = type.title)
-                                PromiseText(
-                                    text = "Read · Practice · Review mastery",
-                                    style = type.body,
-                                    color = colors.textSecondary,
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                PromiseProgressBar(progress = 0f, fillColor = colors.mint, height = 6.dp)
-                            }
-                            PromiseMinimalIcon(icon = MinimalIcon.ChevronRight, tint = colors.textSecondary, size = 20.dp)
-                        }
-                    }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        state.upcomingExams.forEach { examItem ->
-                            UpcomingExamCard(
-                                examWithReadiness = examItem,
-                                onClick = { onIntent(StudyIntent.OpenExamDetail(examItem.exam.id)) },
-                            )
-                        }
-                    }
-                }
-
-                if (state.archivedExams.isNotEmpty()) {
-                    Spacer(Modifier.height(10.dp))
-                    PromiseText(
-                        text = "${state.archivedExams.size} archived ${if (state.archivedExams.size == 1) "exam" else "exams"} · Today studied ${state.todayStudyMinutes}m",
-                        style = type.meta,
-                        color = colors.textTertiary,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-                }
-
-                // Homework
-                Spacer(Modifier.height(26.dp))
-                StudySectionRow(
-                    title = "Homework",
-                    trailing = "+ Add",
-                    onTrailingClick = { onIntent(StudyIntent.OpenCreateHomework) },
-                )
-                Spacer(Modifier.height(10.dp))
-
-                if (state.homeworks.isEmpty()) {
-                    PromiseOutlinedCard(onClick = { onIntent(StudyIntent.OpenCreateHomework) }) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            PromiseStickerIcon(icon = StickerIcon.Doc, accentColor = colors.bubblegum, size = 30.dp)
-                            Column(modifier = Modifier.weight(1f)) {
-                                PromiseText(text = "No homework queued", style = type.title)
-                                PromiseText(
-                                    text = "Quick-add assignments (+${XpEconomy.HOMEWORK_XP} XP)",
-                                    style = type.body,
-                                    color = colors.textSecondary,
-                                )
-                            }
-                            PromiseMinimalIcon(icon = MinimalIcon.Plus, tint = colors.violet, size = 22.dp)
-                        }
-                    }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        state.homeworks.forEach { hw ->
-                            HomeworkCard(
-                                homework = hw,
-                                onToggle = { onIntent(StudyIntent.ToggleHomework(hw.id)) },
-                                onLongPress = { onIntent(StudyIntent.OpenHomeworkActions(hw)) },
-                            )
-                        }
-                    }
-                }
-
-                // Books (Solid Color-Block 2-column grid matching Style Board 02 · Study)
-                Spacer(Modifier.height(26.dp))
-                StudySectionRow(
-                    title = "Books",
-                    trailing = if (state.books.isEmpty()) "+ Add" else "${state.books.size} ${if (state.books.size == 1) "book" else "books"} · + Add",
-                    onTrailingClick = { onIntent(StudyIntent.OpenCreateBook(autoSelectForTimer = false)) },
-                )
-                Spacer(Modifier.height(10.dp))
-
-                if (state.books.isEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        PromiseBookTile(
-                            title = "+ Add Book",
-                            subtitle = "Auto chapters",
-                            fillColor = colors.mintSoft,
-                            onClick = { onIntent(StudyIntent.OpenCreateBook(autoSelectForTimer = false)) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        PromiseBookTile(
-                            title = "+ Homework",
-                            subtitle = "${XpEconomy.HOMEWORK_XP} XP flat",
-                            fillColor = colors.xpBlue,
-                            onClick = { onIntent(StudyIntent.OpenCreateHomework) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        state.books.chunked(2).forEach { pair ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
-                                pair.forEach { book ->
-                                    PromiseBookTile(
-                                        title = book.title,
-                                        subtitle = "${book.chapterCount} chapters",
-                                        fillColor = Color(book.colorHex),
-                                        onClick = { onIntent(StudyIntent.OpenBookDetail(book.id)) },
-                                        modifier = Modifier.weight(1f),
+                                PromiseStickerIcon(
+                                    icon = StickerIcon.Clock,
+                                    accentColor = if (isDone) colors.sun else colors.xpBlue,
+                                    size = 38.dp,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    PromiseText(text = label, style = type.title, maxLines = 1)
+                                    PromiseText(
+                                        text = timer.target?.label ?: "Focus Session",
+                                        style = type.body,
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                if (pair.size == 1) {
-                                    Spacer(modifier = Modifier.weight(1f))
+                                PromiseSecondaryButton(
+                                    text = if (isDone) "Log" else "Open",
+                                    onClick = { onIntent(StudyIntent.OpenFocusTimer) },
+                                )
+                            }
+                        }
+                    }
+
+                    if (firstAwaiting != null) {
+                        if (hasActiveTimer) Spacer(Modifier.height(PromiseLayout.cardGap))
+                        PromisePromoCard(
+                            onClick = { onIntent(StudyIntent.OpenExamScoreLogger(firstAwaiting.exam.id)) },
+                            contentPadding = PaddingValues(16.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                PromiseStickerIcon(
+                                    icon = StickerIcon.Cap,
+                                    accentColor = colors.violetIcon,
+                                    size = 38.dp,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    PromiseText(
+                                        text = firstAwaiting.exam.title,
+                                        style = type.title,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    PromiseText(
+                                        text = if (extraAwaitingCount > 0) {
+                                            "Log score (1–20) · +$extraAwaitingCount more"
+                                        } else {
+                                            "Log final score (1–20)"
+                                        },
+                                        style = type.body,
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                PromiseSecondaryButton(
+                                    text = "Grade",
+                                    onClick = { onIntent(StudyIntent.OpenExamScoreLogger(firstAwaiting.exam.id)) },
+                                )
+                            }
+                        }
+                    }
+
+                    if (hasActiveTimer || firstAwaiting != null) {
+                        Spacer(Modifier.height(PromiseLayout.sectionGap))
+                    } else {
+                        Spacer(Modifier.height(6.dp))
+                    }
+
+                    // Interactive History Chips: Study Log (notes & sessions) + Archived Exams (1–20 scores)
+                    if (state.recentSessions.isNotEmpty() || state.archivedExams.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (state.recentSessions.isNotEmpty()) {
+                                val logLabel = if (state.todayStudyMinutes > 0) {
+                                    "Today ${state.todayStudyMinutes}m · Log"
+                                } else {
+                                    "Study Log (${state.recentSessions.size})"
+                                }
+                                PromiseChip(
+                                    label = logLabel,
+                                    onClick = { onIntent(StudyIntent.OpenStudyLog) },
+                                    leadingIcon = {
+                                        PromiseStickerIcon(StickerIcon.Clock, colors.xpBlue, size = 20.dp)
+                                    },
+                                    trailingIcon = {
+                                        PromiseMinimalIcon(MinimalIcon.ChevronRight, tint = colors.textSecondary, size = 15.dp)
+                                    },
+                                )
+                            }
+                            if (state.archivedExams.isNotEmpty()) {
+                                val avgScore = state.archivedExams.mapNotNull { it.exam.score }
+                                    .takeIf { it.isNotEmpty() }
+                                    ?.average()
+                                val archiveLabel = if (avgScore != null) {
+                                    "Archived (${state.archivedExams.size}) · ${"%.1f".format(avgScore)}/20"
+                                } else {
+                                    "Archived (${state.archivedExams.size})"
+                                }
+                                PromiseChip(
+                                    label = archiveLabel,
+                                    onClick = { onIntent(StudyIntent.OpenArchivedExams) },
+                                    leadingIcon = {
+                                        PromiseStickerIcon(StickerIcon.Cap, colors.mint, size = 20.dp)
+                                    },
+                                    trailingIcon = {
+                                        PromiseMinimalIcon(MinimalIcon.ChevronRight, tint = colors.textSecondary, size = 15.dp)
+                                    },
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(PromiseLayout.sectionGap))
+                    }
+
+                    // Exams
+                    PromiseSectionHeader(
+                        title = "Exams",
+                        countLabel = state.upcomingExams.size.takeIf { it > 0 }?.toString(),
+                        actionLabel = "+ Exam",
+                        onActionClick = { onIntent(StudyIntent.OpenCreateExam) },
+                    )
+                    Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+
+                    if (state.upcomingExams.isEmpty()) {
+                        PromiseOutlinedCard(onClick = { onIntent(StudyIntent.OpenCreateExam) }) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                PromiseStickerIcon(icon = StickerIcon.Cap, accentColor = colors.mint, size = 30.dp)
+                                PromiseText(
+                                    text = "No upcoming exams",
+                                    style = type.title,
+                                    color = colors.textSecondary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                PromiseMinimalIcon(icon = MinimalIcon.Plus, tint = colors.textSecondary, size = 20.dp)
+                            }
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
+                            state.upcomingExams.forEach { examItem ->
+                                UpcomingExamCard(
+                                    examWithReadiness = examItem,
+                                    onClick = { onIntent(StudyIntent.OpenExamDetail(examItem.exam.id)) },
+                                )
+                            }
+                        }
+                    }
+
+                    // Homework
+                    Spacer(Modifier.height(PromiseLayout.sectionGap))
+                    val pendingHomeworks = state.homeworks.filter { !it.isCompleted }
+                    val completedHomeworks = state.homeworks.filter { it.isCompleted }
+                    PromiseSectionHeader(
+                        title = "Homework",
+                        countLabel = pendingHomeworks.size.takeIf { it > 0 }?.toString(),
+                        actionLabel = "+ Add",
+                        onActionClick = { onIntent(StudyIntent.OpenCreateHomework) },
+                    )
+                    Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+
+                    if (state.homeworks.isEmpty()) {
+                        PromiseOutlinedCard(onClick = { onIntent(StudyIntent.OpenCreateHomework) }) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                PromiseStickerIcon(icon = StickerIcon.Doc, accentColor = colors.bubblegum, size = 30.dp)
+                                PromiseText(
+                                    text = "No homework",
+                                    style = type.title,
+                                    color = colors.textSecondary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                PromiseMinimalIcon(icon = MinimalIcon.Plus, tint = colors.textSecondary, size = 20.dp)
+                            }
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
+                            pendingHomeworks.forEach { hw ->
+                                HomeworkCard(
+                                    homework = hw,
+                                    logicalDate = state.logicalDate,
+                                    onToggle = { onIntent(StudyIntent.ToggleHomework(hw.id)) },
+                                    onOpenActions = { onIntent(StudyIntent.OpenHomeworkActions(hw)) },
+                                )
+                            }
+
+                            if (completedHomeworks.isNotEmpty()) {
+                                val effectiveExpanded = showCompletedHomeworks || pendingHomeworks.isEmpty()
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = if (pendingHomeworks.isNotEmpty()) 6.dp else 0.dp)
+                                        .clickable(role = Role.Button) {
+                                            showCompletedHomeworks = !effectiveExpanded
+                                        }
+                                        .padding(horizontal = 4.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    PromiseText(
+                                        text = "Completed (${completedHomeworks.size})",
+                                        style = type.sectionLabel,
+                                        color = colors.textSecondary,
+                                    )
+                                    PromiseText(
+                                        text = if (effectiveExpanded) "Hide" else "Show",
+                                        style = type.meta,
+                                        color = colors.violet,
+                                    )
+                                }
+
+                                if (effectiveExpanded) {
+                                    completedHomeworks.forEach { hw ->
+                                        HomeworkCard(
+                                            homework = hw,
+                                            logicalDate = state.logicalDate,
+                                            onToggle = { onIntent(StudyIntent.ToggleHomework(hw.id)) },
+                                            onOpenActions = { onIntent(StudyIntent.OpenHomeworkActions(hw)) },
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+
+                    Spacer(Modifier.height(24.dp))
                 }
 
-                Spacer(Modifier.height(18.dp))
+                PromiseBottomScrollFade(
+                    visible = scrollState.canScrollForward,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            }
+
+            // Primary Focus Timer launcher at bottom of Study Hub
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = PromiseLayout.screenMargin, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val ctaLabel = when {
+                    timer.phase == FocusTimerPhase.AWAITING_LOG -> "Log Focus Session"
+                    timer.isActiveSession -> "Open Timer · ${formatTimerSeconds(timer.displayedSeconds(state.nowElapsedMs))}"
+                    else -> "Start Focus"
+                }
+                PromisePrimaryButton(
+                    text = ctaLabel,
+                    onClick = { onIntent(StudyIntent.OpenFocusTimer) },
+                    trailingIcon = { PromiseFlatBoltIcon(color = colors.xpBlue, size = 20.dp) },
+                    modifier = Modifier.widthIn(max = PromiseLayout.maxContentWidth),
+                )
             }
         }
     }
@@ -483,7 +563,6 @@ private fun UpcomingExamCard(
         is ExamReadinessPulse.Ahead -> colors.xpBlue
         else -> colors.mint
     }
-    val sticker = if (readiness is ExamReadinessPulse.Ahead) StickerIcon.Math else StickerIcon.Flask
 
     PromiseOutlinedCard(
         onClick = onClick,
@@ -494,7 +573,7 @@ private fun UpcomingExamCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            PromiseStickerIcon(icon = sticker, accentColor = barColor, size = 32.dp)
+            PromiseStickerIcon(icon = StickerIcon.Cap, accentColor = colors.mint, size = 32.dp)
             Column(modifier = Modifier.weight(1f)) {
                 PromiseText(
                     text = examWithReadiness.exam.title,
@@ -520,17 +599,21 @@ private fun UpcomingExamCard(
 @Composable
 private fun HomeworkCard(
     homework: Homework,
+    logicalDate: LocalDate,
     onToggle: () -> Unit,
-    onLongPress: () -> Unit,
+    onOpenActions: () -> Unit,
 ) {
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
+    val soundEnabled = PromiseTheme.soundEffectsEnabled
+    val soundPlayer = PromiseTheme.soundPlayer
     val done = homework.isCompleted
+    val isOverdue = !done && homework.dueDate != null && homework.dueDate!!.isBefore(logicalDate)
 
     PromiseOutlinedCard(
-        onClick = onToggle,
-        onLongClick = onLongPress,
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+        onClick = onOpenActions,
+        onLongClick = onOpenActions,
+        contentPadding = PaddingValues(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -553,68 +636,71 @@ private fun HomeworkCard(
                 PromiseText(
                     text = buildString {
                         append(homework.subjectName)
-                        homework.dueDate?.let { append(" · Due ${it.format(HOMEWORK_DATE_FORMAT)}") }
-                        append(" · +${XpEconomy.HOMEWORK_XP} XP")
+                        homework.dueDate?.let { due ->
+                            if (isOverdue) {
+                                append(" · Overdue (${due.format(HOMEWORK_DATE_FORMAT)})")
+                            } else {
+                                append(" · Due ${due.format(HOMEWORK_DATE_FORMAT)}")
+                            }
+                        }
                     },
                     style = type.body,
-                    color = if (done) colors.iconInactive else colors.textSecondary,
+                    color = when {
+                        done -> colors.textTertiary
+                        isOverdue -> colors.rose
+                        else -> colors.textSecondary
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            PromiseCompletionRing(checked = done)
+            Box(
+                modifier = Modifier
+                    .size(PromiseLayout.minTouch)
+                    .semantics {
+                        contentDescription = if (done) {
+                            "Mark ${homework.title} incomplete"
+                        } else {
+                            "Complete ${homework.title}"
+                        }
+                    }
+                    .clickable(role = Role.Checkbox) {
+                        if (!done && soundEnabled) {
+                            soundPlayer.play(PromiseSoundCue.TASK_COMPLETE)
+                        }
+                        onToggle()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                PromiseCompletionRing(checked = done)
+            }
         }
     }
 }
 
 @Composable
-private fun StudySectionRow(
-    title: String,
-    trailing: String,
-    onTrailingClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        PromiseText(
-            text = title,
-            style = PromiseTheme.typography.sectionLabel,
-            color = PromiseTheme.colors.textSecondary,
-        )
-        PromiseText(
-            text = trailing,
-            style = PromiseTheme.typography.meta,
-            color = PromiseTheme.colors.violet,
-            modifier = Modifier.clickable(onClick = onTrailingClick),
-        )
-    }
-}
-
-@Composable
 private fun StudyLoadingSkeleton(modifier: Modifier = Modifier) {
-    val slate = PromiseTheme.colors.slateRaised
+    val colors = PromiseTheme.colors
     Column(
-        modifier = modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = modifier.padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(84.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(slate.copy(alpha = 0.55f)),
+                .clip(PromiseShapes.card)
+                .background(colors.inkNight)
+                .border(PromiseLedge.stroke, colors.slateRaised, PromiseShapes.card),
         )
         repeat(3) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(72.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(slate.copy(alpha = 0.35f)),
+                    .clip(PromiseShapes.card)
+                    .background(colors.inkNight)
+                    .border(PromiseLedge.stroke, colors.slateRaised, PromiseShapes.card),
             )
         }
     }

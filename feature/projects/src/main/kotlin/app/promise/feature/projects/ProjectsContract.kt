@@ -12,7 +12,7 @@ val PROJECT_COLOR_PALETTE: List<Long> = listOf(
     0xFF9178E6, // Violet
     0xFFF3B440, // Sun
     0xFFFF6A6B, // Rose
-    0xFFFF8AC8, // Bubblegum
+    0xFFFFBAE6, // Bubblegum
 )
 
 enum class ProjectsToastTone {
@@ -42,6 +42,8 @@ sealed interface ProjectsModal {
         val name: String = "",
         val colorHex: Long = PROJECT_COLOR_PALETTE.first(),
         val deadlineOffsetDays: Int? = null,
+        val customDeadlineDate: LocalDate? = null,
+        val showDatePicker: Boolean = false,
         val validationError: String? = null,
     ) : ProjectsModal
 
@@ -50,6 +52,7 @@ sealed interface ProjectsModal {
         val name: String,
         val colorHex: Long,
         val deadlineDate: LocalDate?,
+        val showDatePicker: Boolean = false,
         val hasCompletedTodayTasks: Boolean = false,
         val validationError: String? = null,
     ) : ProjectsModal
@@ -63,6 +66,8 @@ sealed interface ProjectsModal {
 
     data class TaskActions(
         val task: ProjectTask,
+        val draftTitle: String = task.title,
+        val validationError: String? = null,
     ) : ProjectsModal
 
     data class SignalSlotsFull(
@@ -113,12 +118,15 @@ sealed interface ProjectsIntent {
     data class UpdateCreateProjectName(val value: String) : ProjectsIntent
     data class SelectCreateProjectColor(val colorHex: Long) : ProjectsIntent
     data class SelectCreateProjectDeadlineOffset(val days: Int?) : ProjectsIntent
+    data class SelectCreateProjectCustomDate(val date: LocalDate?) : ProjectsIntent
+    data class ToggleCreateProjectDatePicker(val show: Boolean) : ProjectsIntent
     data object SubmitCreateProject : ProjectsIntent
 
     data class OpenEditProject(val projectId: String) : ProjectsIntent
     data class UpdateEditProjectName(val value: String) : ProjectsIntent
     data class SelectEditProjectColor(val colorHex: Long) : ProjectsIntent
     data class SelectEditProjectDeadline(val date: LocalDate?) : ProjectsIntent
+    data class ToggleEditProjectDatePicker(val show: Boolean) : ProjectsIntent
     data object SubmitEditProject : ProjectsIntent
     data class DeleteProject(val projectId: String) : ProjectsIntent
 
@@ -130,6 +138,8 @@ sealed interface ProjectsIntent {
 
     data class ToggleTaskCompletion(val taskId: String) : ProjectsIntent
     data class OpenTaskActions(val task: ProjectTask) : ProjectsIntent
+    data class UpdateEditTaskTitle(val value: String) : ProjectsIntent
+    data object SaveEditTaskTitle : ProjectsIntent
     data class ToggleTaskKind(val taskId: String) : ProjectsIntent
     data class PushTaskToToday(val taskId: String) : ProjectsIntent
     data class ConfirmPushTaskAsNoise(val taskId: String) : ProjectsIntent

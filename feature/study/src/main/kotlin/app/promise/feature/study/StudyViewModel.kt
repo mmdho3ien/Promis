@@ -44,6 +44,7 @@ private data class StudyDataBundle(
     val homeworks: List<app.promise.core.domain.model.Homework>,
     val exams: List<app.promise.core.data.repository.ExamWithReadiness>,
     val todaySessions: List<app.promise.core.domain.model.StudySession>,
+    val recentSessions: List<app.promise.core.domain.model.StudySession>,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -63,14 +64,22 @@ class StudyViewModel @Inject constructor(
 
     private val dataBundleFlow: StateFlow<StudyDataBundle?> = logicalDateFlow
         .flatMapLatest { date ->
-            combine(
+            val coreFlow = combine(
                 studyRepository.observeBooks(),
                 studyRepository.observeAllChapters(),
                 studyRepository.observeHomeworks(),
                 studyRepository.observeExamsWithReadiness(date),
                 studyRepository.observeStudySessionsForDate(date),
-            ) { books, chapters, homeworks, exams, sessions ->
-                StudyDataBundle(books, chapters, homeworks, exams, sessions)
+            ) { books, chapters, homeworks, exams, todaySessions ->
+                StudyDataBundle(books, chapters, homeworks, exams, todaySessions, todaySessions)
+            }
+            combine(
+                coreFlow,
+                studyRepository.observeStudySessionsInRange(date.minusDays(6), date.plusDays(1)),
+            ) { bundle, rangeSessions ->
+                bundle.copy(
+                    recentSessions = if (rangeSessions.isNotEmpty()) rangeSessions else bundle.todaySessions,
+                )
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -132,6 +141,7 @@ class StudyViewModel @Inject constructor(
                 isLoading = false,
                 logicalDate = date,
                 todayStudyMinutes = bundle.todaySessions.sumOf { it.durationMinutes },
+                recentSessions = bundle.recentSessions,
                 books = bundle.books,
                 chaptersByBookId = chaptersByBook,
                 homeworks = bundle.homeworks,
@@ -185,10 +195,27 @@ class StudyViewModel @Inject constructor(
             StudyIntent.ReturnToHub -> localState.update {
                 it.copy(subView = StudySubView.Hub, activeModal = StudyModal.None)
             }
+            StudyIntent.RefreshDate -> {
+                val latest = dayClock.logicalDateAt()
+                if (logicalDateFlow.value != latest) {
+                    logicalDateFlow.value = latest
+                }
+            }
+            StudyIntent.OpenStudyLog -> localState.update { it.copy(activeModal = StudyModal.StudyLog) }
+            StudyIntent.OpenArchivedExams -> localState.update { it.copy(activeModal = StudyModal.ArchivedExams) }
 
             // Books & Chapters
+            StudyIntent.OpenBooksManager -> localState.update {
+                it.copy(subView = StudySubView.Hub, activeModal = StudyModal.BooksManager)
+            }
             is StudyIntent.OpenCreateBook -> localState.update {
-                it.copy(activeModal = StudyModal.CreateBook(autoSelectForTimer = intent.autoSelectForTimer))
+                val returnToManager = it.activeModal == StudyModal.BooksManager && !intent.autoSelectForTimer
+                it.copy(
+                    activeModal = StudyModal.CreateBook(
+                        autoSelectForTimer = intent.autoSelectForTimer,
+                        fromBooksManager = returnToManager,
+                    ),
+                )
             }
             is StudyIntent.UpdateBookDraftTitle -> updateModal<StudyModal.CreateBook> {
                 it.copy(title = intent.value, validationError = null)
@@ -201,8 +228,37 @@ class StudyViewModel @Inject constructor(
             }
             StudyIntent.SubmitCreateBook -> submitCreateBook()
             is StudyIntent.OpenBookDetail -> localState.update {
-                it.copy(activeModal = StudyModal.BookDetail(bookId = intent.bookId))
+                it.copy(
+                    activeModal = StudyModal.BookDetail(
+                        bookId = intent.bookId,
+                        fromBooksManager = it.activeModal == StudyModal.BooksManager,
+                    ),
+                )
             }
+            is StudyIntent.StartEditBook -> updateModal<StudyModal.BookDetail> {
+                it.copy(
+                    isEditingBook = true,
+                    editBookTitle = intent.book.title,
+                    editBookColorHex = intent.book.colorHex,
+                )
+            }
+            is StudyIntent.UpdateEditBookTitle -> updateModal<StudyModal.BookDetail> {
+                it.copy(editBookTitle = intent.value)
+            }
+            is StudyIntent.SelectEditBookColor -> updateModal<StudyModal.BookDetail> {
+                it.copy(editBookColorHex = intent.colorHex)
+            }
+            StudyIntent.SubmitEditBook -> submitEditBook()
+            StudyIntent.CancelEditBook -> updateModal<StudyModal.BookDetail> {
+                it.copy(isEditingBook = false)
+            }
+            StudyIntent.ToggleAddChapterForm -> updateModal<StudyModal.BookDetail> {
+                it.copy(showAddChapter = !it.showAddChapter, newChapterTitle = "")
+            }
+            is StudyIntent.UpdateNewChapterTitle -> updateModal<StudyModal.BookDetail> {
+                it.copy(newChapterTitle = intent.value)
+            }
+            StudyIntent.SubmitAddChapter -> submitAddChapter()
             is StudyIntent.StartEditChapter -> updateModal<StudyModal.BookDetail> {
                 it.copy(editingChapterId = intent.chapter.id, editingChapterTitle = intent.chapter.title)
             }
@@ -210,6 +266,7 @@ class StudyViewModel @Inject constructor(
                 it.copy(editingChapterTitle = intent.value)
             }
             StudyIntent.SubmitRenameChapter -> submitRenameChapter()
+            is StudyIntent.DeleteChapter -> deleteChapter(intent.chapterId)
             StudyIntent.CancelEditChapter -> updateModal<StudyModal.BookDetail> {
                 it.copy(editingChapterId = null, editingChapterTitle = "")
             }
@@ -218,6 +275,19 @@ class StudyViewModel @Inject constructor(
             // Homework
             StudyIntent.OpenCreateHomework -> localState.update {
                 it.copy(activeModal = StudyModal.CreateHomework())
+            }
+            is StudyIntent.OpenEditHomework -> localState.update {
+                val hw = intent.homework
+                it.copy(
+                    activeModal = StudyModal.CreateHomework(
+                        editingHomeworkId = hw.id,
+                        title = hw.title,
+                        subjectName = hw.subjectName,
+                        selectedBookId = hw.bookId,
+                        dueInDays = null,
+                        customDueDate = hw.dueDate,
+                    ),
+                )
             }
             is StudyIntent.UpdateHomeworkDraftTitle -> updateModal<StudyModal.CreateHomework> {
                 it.copy(title = intent.value, validationError = null)
@@ -233,7 +303,13 @@ class StudyViewModel @Inject constructor(
                 )
             }
             is StudyIntent.SelectHomeworkDraftDueInDays -> updateModal<StudyModal.CreateHomework> {
-                it.copy(dueInDays = intent.days)
+                it.copy(dueInDays = intent.days, customDueDate = null, showDatePicker = false)
+            }
+            is StudyIntent.SelectHomeworkCustomDate -> updateModal<StudyModal.CreateHomework> {
+                it.copy(customDueDate = intent.date, dueInDays = null, showDatePicker = false)
+            }
+            is StudyIntent.ToggleHomeworkDatePicker -> updateModal<StudyModal.CreateHomework> {
+                it.copy(showDatePicker = intent.show)
             }
             StudyIntent.SubmitCreateHomework -> submitCreateHomework()
             is StudyIntent.ToggleHomework -> toggleHomework(intent.homeworkId)
@@ -245,6 +321,23 @@ class StudyViewModel @Inject constructor(
 
             // Exams
             StudyIntent.OpenCreateExam -> openCreateExam()
+            is StudyIntent.OpenEditExam -> {
+                val examItem = intent.examWithReadiness
+                val today = logicalDateFlow.value
+                val delta = (examItem.exam.examDate.toEpochDay() - today.toEpochDay()).toInt().coerceIn(0, 90)
+                localState.update {
+                    it.copy(
+                        activeModal = StudyModal.CreateExam(
+                            editingExamId = examItem.exam.id,
+                            title = examItem.exam.title,
+                            selectedBookId = examItem.exam.bookId,
+                            selectedChapterIds = examItem.chaptersProgress.map { c -> c.chapterId }.toSet(),
+                            daysFromToday = delta,
+                            customExamDate = examItem.exam.examDate,
+                        ),
+                    )
+                }
+            }
             is StudyIntent.UpdateExamDraftTitle -> updateModal<StudyModal.CreateExam> {
                 it.copy(title = intent.value, validationError = null)
             }
@@ -266,12 +359,19 @@ class StudyViewModel @Inject constructor(
                 modal.copy(selectedChapterIds = allIds, validationError = null)
             }
             is StudyIntent.SelectExamDraftDaysUntil -> updateModal<StudyModal.CreateExam> {
-                it.copy(daysFromToday = intent.days.coerceIn(0, 90))
+                it.copy(daysFromToday = intent.days.coerceIn(0, 90), customExamDate = null, showDatePicker = false)
+            }
+            is StudyIntent.SelectExamCustomDate -> updateModal<StudyModal.CreateExam> {
+                it.copy(customExamDate = intent.date, showDatePicker = false)
+            }
+            is StudyIntent.ToggleExamDatePicker -> updateModal<StudyModal.CreateExam> {
+                it.copy(showDatePicker = intent.show)
             }
             StudyIntent.SubmitCreateExam -> submitCreateExam()
             is StudyIntent.OpenExamDetail -> localState.update {
                 it.copy(subView = StudySubView.ExamDetail(intent.examId), activeModal = StudyModal.None)
             }
+            is StudyIntent.StartFocusOnExam -> startFocusOnExam(intent.examWithReadiness)
             is StudyIntent.ToggleExamStage -> toggleExamStage(intent.examId, intent.chapterId, intent.stage)
             is StudyIntent.OpenPushExamStage -> localState.update {
                 it.copy(
@@ -378,8 +478,15 @@ class StudyViewModel @Inject constructor(
 
     private fun handleBack() {
         localState.update { state ->
+            val modal = state.activeModal
             when {
-                state.activeModal != StudyModal.None -> state.copy(activeModal = StudyModal.None)
+                modal is StudyModal.CreateBook && modal.fromBooksManager -> {
+                    state.copy(activeModal = StudyModal.BooksManager)
+                }
+                modal is StudyModal.BookDetail && modal.fromBooksManager -> {
+                    state.copy(activeModal = StudyModal.BooksManager)
+                }
+                modal != StudyModal.None -> state.copy(activeModal = StudyModal.None)
                 state.subView is StudySubView.ExamScoreLogger -> {
                     state.copy(subView = StudySubView.ExamDetail(state.subView.examId))
                 }
@@ -412,8 +519,36 @@ class StudyViewModel @Inject constructor(
                     ),
                 )
             }
-            localState.update { it.copy(activeModal = StudyModal.None) }
+            localState.update {
+                it.copy(
+                    activeModal = if (modal.fromBooksManager) StudyModal.BooksManager else StudyModal.None,
+                )
+            }
             emitToast("Created ${book.title} (${book.chapterCount} ch)", StudyToastTone.INFO)
+        }
+    }
+
+    private fun submitEditBook() {
+        val modal = localState.value.activeModal as? StudyModal.BookDetail ?: return
+        val trimmed = modal.editBookTitle.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            studyRepository.updateBook(modal.bookId, trimmed, modal.editBookColorHex)
+            updateModal<StudyModal.BookDetail> { it.copy(isEditingBook = false) }
+            emitToast("Book updated", StudyToastTone.INFO)
+        }
+    }
+
+    private fun submitAddChapter() {
+        val modal = localState.value.activeModal as? StudyModal.BookDetail ?: return
+        val trimmed = modal.newChapterTitle.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            studyRepository.addChapterToBook(modal.bookId, trimmed)
+            updateModal<StudyModal.BookDetail> {
+                it.copy(showAddChapter = false, newChapterTitle = "")
+            }
+            emitToast("Chapter added", StudyToastTone.INFO)
         }
     }
 
@@ -430,11 +565,26 @@ class StudyViewModel @Inject constructor(
         }
     }
 
+    private fun deleteChapter(chapterId: String) {
+        viewModelScope.launch {
+            studyRepository.deleteChapter(chapterId)
+            updateModal<StudyModal.BookDetail> {
+                it.copy(editingChapterId = null, editingChapterTitle = "")
+            }
+            emitToast("Chapter deleted", StudyToastTone.INFO)
+        }
+    }
+
     private fun deleteBook(bookId: String) {
+        val returnToManager = (localState.value.activeModal as? StudyModal.BookDetail)?.fromBooksManager == true
         viewModelScope.launch {
             studyRepository.deleteBook(bookId)
             timerController.clearTargetIfMatches(bookId)
-            localState.update { it.copy(activeModal = StudyModal.None) }
+            localState.update {
+                it.copy(
+                    activeModal = if (returnToManager) StudyModal.BooksManager else StudyModal.None,
+                )
+            }
             emitToast("Book deleted", StudyToastTone.INFO)
         }
     }
@@ -446,17 +596,31 @@ class StudyViewModel @Inject constructor(
             updateModal<StudyModal.CreateHomework> { it.copy(validationError = "Enter a homework title") }
             return
         }
-        val subject = modal.subjectName.trim().ifEmpty { "General" }
-        val dueDate = modal.dueInDays?.let { logicalDateFlow.value.plusDays(it.toLong()) }
+        val linkedBookTitle = dataBundleFlow.value?.books?.firstOrNull { it.id == modal.selectedBookId }?.title
+        val subject = modal.subjectName.trim().ifEmpty { linkedBookTitle ?: "General" }
+        val dueDate = modal.customDueDate ?: modal.dueInDays?.let { logicalDateFlow.value.plusDays(it.toLong()) }
         viewModelScope.launch {
-            studyRepository.createHomework(
-                bookId = modal.selectedBookId,
-                subjectName = subject,
-                title = title,
-                dueDate = dueDate,
-            )
-            localState.update { it.copy(activeModal = StudyModal.None) }
-            emitToast("Homework added", StudyToastTone.INFO)
+            val editingId = modal.editingHomeworkId
+            if (editingId != null) {
+                studyRepository.updateHomework(
+                    homeworkId = editingId,
+                    bookId = modal.selectedBookId,
+                    subjectName = subject,
+                    title = title,
+                    dueDate = dueDate,
+                )
+                localState.update { it.copy(activeModal = StudyModal.None) }
+                emitToast("Homework updated", StudyToastTone.INFO)
+            } else {
+                studyRepository.createHomework(
+                    bookId = modal.selectedBookId,
+                    subjectName = subject,
+                    title = title,
+                    dueDate = dueDate,
+                )
+                localState.update { it.copy(activeModal = StudyModal.None) }
+                emitToast("Homework added", StudyToastTone.INFO)
+            }
         }
     }
 
@@ -547,21 +711,62 @@ class StudyViewModel @Inject constructor(
             updateModal<StudyModal.CreateExam> { it.copy(validationError = "Select at least 1 chapter") }
             return
         }
-        val examDate = logicalDateFlow.value.plusDays(modal.daysFromToday.toLong())
+        val examDate = modal.customExamDate ?: logicalDateFlow.value.plusDays(modal.daysFromToday.toLong())
         viewModelScope.launch {
-            val exam = studyRepository.createExam(
-                bookId = bookId,
-                title = title,
-                examDate = examDate,
-                chapterIds = modal.selectedChapterIds.toList(),
-            )
-            localState.update {
-                it.copy(
-                    activeModal = StudyModal.None,
-                    subView = StudySubView.ExamDetail(exam.id),
+            val editingId = modal.editingExamId
+            if (editingId != null) {
+                studyRepository.updateExam(
+                    examId = editingId,
+                    title = title,
+                    examDate = examDate,
+                    chapterIds = modal.selectedChapterIds.toList(),
+                )
+                localState.update { it.copy(activeModal = StudyModal.None) }
+                emitToast("Exam updated", StudyToastTone.INFO)
+            } else {
+                val exam = studyRepository.createExam(
+                    bookId = bookId,
+                    title = title,
+                    examDate = examDate,
+                    chapterIds = modal.selectedChapterIds.toList(),
+                )
+                localState.update {
+                    it.copy(
+                        activeModal = StudyModal.None,
+                        subView = StudySubView.ExamDetail(exam.id),
+                    )
+                }
+                emitToast("Exam created", StudyToastTone.INFO)
+            }
+        }
+    }
+
+    private fun startFocusOnExam(examWithReadiness: app.promise.core.data.repository.ExamWithReadiness) {
+        if (!timerController.state.value.isActiveSession) {
+            val bundle = dataBundleFlow.value
+            val firstIncomplete = examWithReadiness.chaptersProgress.firstOrNull { it.completedStagesCount < 3 }
+                ?: examWithReadiness.chaptersProgress.firstOrNull()
+            val target = if (firstIncomplete != null) {
+                val chTitle = bundle?.chapters?.firstOrNull { it.id == firstIncomplete.chapterId }?.title ?: "Chapter"
+                FocusTarget(
+                    type = StudyTargetType.EXAM_CHAPTER,
+                    id = firstIncomplete.chapterId,
+                    label = "${examWithReadiness.exam.title} · $chTitle",
+                    defaultOutputTag = StudyOutputTag.PRACTICE,
+                )
+            } else {
+                val book = bundle?.books?.firstOrNull { it.id == examWithReadiness.exam.bookId }
+                FocusTarget(
+                    type = StudyTargetType.BOOK,
+                    id = book?.id ?: examWithReadiness.exam.bookId,
+                    label = book?.title ?: examWithReadiness.exam.title,
+                    defaultOutputTag = StudyOutputTag.PRACTICE,
                 )
             }
-            emitToast("Exam created", StudyToastTone.INFO)
+            timerController.selectTarget(target)
+        }
+        localState.update {
+            it.copy(subView = StudySubView.FocusTimer, activeModal = StudyModal.None)
         }
     }
 

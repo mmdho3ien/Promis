@@ -149,4 +149,60 @@ class FocusTimerControllerTest {
         assertThat(c.state.value.isBreakCompleted).isTrue()
         assertThat(c.state.value.target).isEqualTo(sampleTarget)
     }
+
+    @Test
+    fun `custom Pomodoro presets and active timer recover across process death and device reboot`() {
+        var storedWork = 25
+        var storedBreak = 5
+        var storedSnapshot: String? = null
+        val persistence = object : FocusTimerPersistence {
+            override fun loadPomodoroWorkMinutes(): Int = storedWork
+            override fun loadPomodoroBreakMinutes(): Int = storedBreak
+            override fun savePomodoroPresets(workMinutes: Int, breakMinutes: Int) {
+                storedWork = workMinutes
+                storedBreak = breakMinutes
+            }
+            override fun loadActiveSnapshot(): String? = storedSnapshot
+            override fun saveActiveSnapshot(serialized: String?) {
+                storedSnapshot = serialized
+            }
+        }
+
+        var wallMs = 1_700_000_000_000L
+        val first = FocusTimerController(
+            elapsedRealtimeProvider = { fakeElapsedMs },
+            wallClockProvider = { wallMs },
+            persistence = persistence,
+        )
+        first.selectTarget(sampleTarget)
+        first.setPomodoroDurations(workMinutes = 50, breakMinutes = 10)
+        first.startFocus()
+        assertThat(storedWork).isEqualTo(50)
+        assertThat(storedBreak).isEqualTo(10)
+        assertThat(storedSnapshot).isNotNull()
+
+        // Same boot, process killed and recreated 12 minutes later
+        fakeElapsedMs += 12L * 60_000L
+        wallMs += 12L * 60_000L
+        val recoveredSameBoot = FocusTimerController(
+            elapsedRealtimeProvider = { fakeElapsedMs },
+            wallClockProvider = { wallMs },
+            persistence = persistence,
+        )
+        assertThat(recoveredSameBoot.state.value.phase).isEqualTo(FocusTimerPhase.RUNNING)
+        assertThat(recoveredSameBoot.state.value.pomodoroWorkMinutes).isEqualTo(50)
+        assertThat(recoveredSameBoot.state.value.target?.id).isEqualTo(sampleTarget.id)
+        assertThat(recoveredSameBoot.state.value.completedFocusMinutes(fakeElapsedMs)).isEqualTo(12)
+
+        // Simulate reboot (elapsedRealtime resets to small value) 40 minutes later -> wall-clock fallback completes Pomodoro!
+        fakeElapsedMs = 30_000L
+        wallMs += 40L * 60_000L
+        val recoveredAfterReboot = FocusTimerController(
+            elapsedRealtimeProvider = { fakeElapsedMs },
+            wallClockProvider = { wallMs },
+            persistence = persistence,
+        )
+        assertThat(recoveredAfterReboot.state.value.phase).isEqualTo(FocusTimerPhase.AWAITING_LOG)
+        assertThat(recoveredAfterReboot.state.value.completedFocusMinutes(fakeElapsedMs)).isEqualTo(50)
+    }
 }

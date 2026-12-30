@@ -146,24 +146,74 @@ fun formatTimerSeconds(totalSeconds: Long): String {
 }
 
 /**
+ * Persistence seam for [FocusTimerController] so custom Pomodoro presets and active timer sessions
+ * survive Android process death while keeping [FocusTimerController] 100% JVM-testable.
+ */
+interface FocusTimerPersistence {
+    fun loadPomodoroWorkMinutes(): Int
+    fun loadPomodoroBreakMinutes(): Int
+    fun savePomodoroPresets(workMinutes: Int, breakMinutes: Int)
+    fun loadActiveSnapshot(): String?
+    fun saveActiveSnapshot(serialized: String?)
+}
+
+object NoOpFocusTimerPersistence : FocusTimerPersistence {
+    override fun loadPomodoroWorkMinutes(): Int = FocusTimerState.DEFAULT_WORK_MINUTES
+    override fun loadPomodoroBreakMinutes(): Int = FocusTimerState.DEFAULT_BREAK_MINUTES
+    override fun savePomodoroPresets(workMinutes: Int, breakMinutes: Int) = Unit
+    override fun loadActiveSnapshot(): String? = null
+    override fun saveActiveSnapshot(serialized: String?) = Unit
+}
+
+@Singleton
+class SharedPrefsFocusTimerPersistence @Inject constructor(
+    private val settingsStore: app.promise.core.data.local.LocalAppSettingsStore,
+) : FocusTimerPersistence {
+    override fun loadPomodoroWorkMinutes(): Int = settingsStore.settings.value.pomodoroWorkMinutes
+    override fun loadPomodoroBreakMinutes(): Int = settingsStore.settings.value.pomodoroBreakMinutes
+    override fun savePomodoroPresets(workMinutes: Int, breakMinutes: Int) {
+        settingsStore.setPomodoroPresets(workMinutes, breakMinutes)
+    }
+    override fun loadActiveSnapshot(): String? = settingsStore.settings.value.activeTimerSnapshotJson
+    override fun saveActiveSnapshot(serialized: String?) {
+        settingsStore.setActiveTimerSnapshotJson(serialized)
+    }
+}
+
+/**
  * Monotonic, lock-screen-safe study focus timer state machine (PRD v1.3 §3.2).
  * Driven by [elapsedRealtimeProvider] (`SystemClock.elapsedRealtime()` on device) so
  * screen locking, Doze, backgrounding, or wall-clock jumps never distort elapsed duration.
+ * Persists Pomodoro presets and active session checkpoints via [FocusTimerPersistence] so
+ * active sessions recover seamlessly across Android process death.
  */
 @Singleton
 class FocusTimerController internal constructor(
     private val elapsedRealtimeProvider: () -> Long,
+    private val wallClockProvider: () -> Long = { System.currentTimeMillis() },
+    private val persistence: FocusTimerPersistence = NoOpFocusTimerPersistence,
 ) {
     @Inject
-    constructor() : this(elapsedRealtimeProvider = { SystemClock.elapsedRealtime() })
+    constructor(persistence: FocusTimerPersistence) : this(
+        elapsedRealtimeProvider = { SystemClock.elapsedRealtime() },
+        wallClockProvider = { System.currentTimeMillis() },
+        persistence = persistence,
+    )
 
-    private val _state = MutableStateFlow(FocusTimerState())
+    private val _state = MutableStateFlow(restoreInitialState())
     val state: StateFlow<FocusTimerState> = _state.asStateFlow()
+
+    init {
+        if (_state.value.isTicking) {
+            tick()
+        }
+    }
 
     fun currentElapsedMs(): Long = elapsedRealtimeProvider()
 
     fun selectTarget(target: FocusTarget) {
         _state.update { it.copy(target = target) }
+        persistIfActive(_state.value)
     }
 
     fun clearTargetIfMatches(targetId: String) {
@@ -183,21 +233,26 @@ class FocusTimerController internal constructor(
     }
 
     fun setPomodoroDurations(workMinutes: Int, breakMinutes: Int) {
+        val safeWork = workMinutes.coerceIn(
+            FocusTimerState.MIN_WORK_MINUTES,
+            FocusTimerState.MAX_WORK_MINUTES,
+        )
+        val safeBreak = breakMinutes.coerceIn(
+            FocusTimerState.MIN_BREAK_MINUTES,
+            FocusTimerState.MAX_BREAK_MINUTES,
+        )
         _state.update { current ->
             if (current.phase != FocusTimerPhase.IDLE) {
                 current
             } else {
                 current.copy(
-                    pomodoroWorkMinutes = workMinutes.coerceIn(
-                        FocusTimerState.MIN_WORK_MINUTES,
-                        FocusTimerState.MAX_WORK_MINUTES,
-                    ),
-                    pomodoroBreakMinutes = breakMinutes.coerceIn(
-                        FocusTimerState.MIN_BREAK_MINUTES,
-                        FocusTimerState.MAX_BREAK_MINUTES,
-                    ),
+                    pomodoroWorkMinutes = safeWork,
+                    pomodoroBreakMinutes = safeBreak,
                 )
             }
+        }
+        if (_state.value.phase == FocusTimerPhase.IDLE) {
+            persistence.savePomodoroPresets(safeWork, safeBreak)
         }
     }
 
@@ -207,7 +262,7 @@ class FocusTimerController internal constructor(
         if (current.phase != FocusTimerPhase.IDLE) return false
 
         val now = elapsedRealtimeProvider()
-        _state.value = current.copy(
+        val next = current.copy(
             phase = FocusTimerPhase.RUNNING,
             accumulatedFocusMs = 0L,
             segmentStartElapsedMs = now,
@@ -216,6 +271,8 @@ class FocusTimerController internal constructor(
             belowMinimumWarningMinutes = null,
             isBreakCompleted = false,
         )
+        _state.value = next
+        persistIfActive(next)
         return true
     }
 
@@ -238,6 +295,7 @@ class FocusTimerController internal constructor(
                 else -> current
             }
         }
+        persistIfActive(_state.value)
     }
 
     fun resume() {
@@ -258,10 +316,12 @@ class FocusTimerController internal constructor(
                 else -> current
             }
         }
+        persistIfActive(_state.value)
     }
 
     fun tick() {
         val now = elapsedRealtimeProvider()
+        val before = _state.value
         _state.update { current ->
             when {
                 current.phase == FocusTimerPhase.RUNNING && current.mode == TimerMode.POMODORO -> {
@@ -298,6 +358,9 @@ class FocusTimerController internal constructor(
                 else -> current
             }
         }
+        if (_state.value.phase != before.phase) {
+            persistIfActive(_state.value)
+        }
     }
 
     /**
@@ -311,7 +374,7 @@ class FocusTimerController internal constructor(
         val elapsedMs = current.focusElapsedMs(now)
         val evaluation = StudyTimerEngine.evaluateSessionSeconds(elapsedMs / 1_000L)
 
-        _state.value = when (evaluation) {
+        val next = when (evaluation) {
             is StudySessionEvaluation.Loggable -> current.copy(
                 phase = FocusTimerPhase.AWAITING_LOG,
                 accumulatedFocusMs = elapsedMs,
@@ -326,6 +389,8 @@ class FocusTimerController internal constructor(
                 belowMinimumWarningMinutes = evaluation.durationMinutes,
             )
         }
+        _state.value = next
+        persistIfActive(next)
         return evaluation
     }
 
@@ -346,6 +411,7 @@ class FocusTimerController internal constructor(
                 isBreakCompleted = false,
             )
         }
+        persistIfActive(_state.value)
     }
 
     fun resetAfterLogOrDiscard() {
@@ -360,7 +426,143 @@ class FocusTimerController internal constructor(
                 isBreakCompleted = false,
             )
         }
+        persistence.saveActiveSnapshot(null)
     }
+
+    private fun persistIfActive(state: FocusTimerState) {
+        if (state.phase == FocusTimerPhase.IDLE) {
+            persistence.saveActiveSnapshot(null)
+            return
+        }
+        val nowElapsed = elapsedRealtimeProvider()
+        val nowWall = wallClockProvider()
+        val focusAccum = state.focusElapsedMs(nowElapsed)
+        val breakAccum = state.breakElapsedMs(nowElapsed)
+        val encoded = buildString {
+            append("v=1\n")
+            append("phase=${state.phase.name}\n")
+            append("mode=${state.mode.name}\n")
+            append("work=${state.pomodoroWorkMinutes}\n")
+            append("brk=${state.pomodoroBreakMinutes}\n")
+            append("focusMs=$focusAccum\n")
+            append("breakMs=$breakAccum\n")
+            append("savedElapsed=$nowElapsed\n")
+            append("savedWall=$nowWall\n")
+            state.target?.let { t ->
+                append("tType=${t.type.name}\n")
+                append("tId=${escapeLine(t.id)}\n")
+                append("tLabel=${escapeLine(t.label)}\n")
+                append("tTag=${t.defaultOutputTag.name}\n")
+            }
+        }
+        persistence.saveActiveSnapshot(encoded)
+    }
+
+    private fun restoreInitialState(): FocusTimerState {
+        val workMin = persistence.loadPomodoroWorkMinutes().coerceIn(
+            FocusTimerState.MIN_WORK_MINUTES,
+            FocusTimerState.MAX_WORK_MINUTES,
+        )
+        val breakMin = persistence.loadPomodoroBreakMinutes().coerceIn(
+            FocusTimerState.MIN_BREAK_MINUTES,
+            FocusTimerState.MAX_BREAK_MINUTES,
+        )
+        val raw = persistence.loadActiveSnapshot()
+            ?: return FocusTimerState(
+                pomodoroWorkMinutes = workMin,
+                pomodoroBreakMinutes = breakMin,
+            )
+
+        return runCatching {
+            val map = raw.lineSequence()
+                .mapNotNull { line ->
+                    val idx = line.indexOf('=')
+                    if (idx <= 0) null else line.substring(0, idx) to line.substring(idx + 1)
+                }
+                .toMap()
+            val phase = FocusTimerPhase.valueOf(map["phase"] ?: return@runCatching null)
+            if (phase == FocusTimerPhase.IDLE) return@runCatching null
+            val mode = TimerMode.valueOf(map["mode"] ?: TimerMode.POMODORO.name)
+            val snapWork = map["work"]?.toIntOrNull()?.coerceIn(
+                FocusTimerState.MIN_WORK_MINUTES,
+                FocusTimerState.MAX_WORK_MINUTES,
+            ) ?: workMin
+            val snapBreak = map["brk"]?.toIntOrNull()?.coerceIn(
+                FocusTimerState.MIN_BREAK_MINUTES,
+                FocusTimerState.MAX_BREAK_MINUTES,
+            ) ?: breakMin
+            val savedFocusMs = map["focusMs"]?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+            val savedBreakMs = map["breakMs"]?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+            val savedElapsed = map["savedElapsed"]?.toLongOrNull() ?: 0L
+            val savedWall = map["savedWall"]?.toLongOrNull() ?: 0L
+
+            val target = map["tType"]?.let { typeName ->
+                val tId = map["tId"]?.let(::unescapeLine)
+                val tLabel = map["tLabel"]?.let(::unescapeLine)
+                val tTag = map["tTag"]?.let { StudyOutputTag.valueOf(it) }
+                if (tId != null && tLabel != null && tTag != null) {
+                    FocusTarget(StudyTargetType.valueOf(typeName), tId, tLabel, tTag)
+                } else {
+                    null
+                }
+            }
+
+            val nowElapsed = elapsedRealtimeProvider()
+            val nowWall = wallClockProvider()
+            val deltaMs = if (nowElapsed >= savedElapsed) {
+                (nowElapsed - savedElapsed).coerceAtLeast(0L)
+            } else {
+                // Device rebooted: fall back cleanly to wall-clock elapsed delta
+                (nowWall - savedWall).coerceAtLeast(0L)
+            }
+
+            when (phase) {
+                FocusTimerPhase.RUNNING -> FocusTimerState(
+                    phase = FocusTimerPhase.RUNNING,
+                    mode = mode,
+                    pomodoroWorkMinutes = snapWork,
+                    pomodoroBreakMinutes = snapBreak,
+                    target = target,
+                    accumulatedFocusMs = savedFocusMs + deltaMs,
+                    segmentStartElapsedMs = nowElapsed,
+                )
+
+                FocusTimerPhase.BREAK_RUNNING -> FocusTimerState(
+                    phase = FocusTimerPhase.BREAK_RUNNING,
+                    mode = mode,
+                    pomodoroWorkMinutes = snapWork,
+                    pomodoroBreakMinutes = snapBreak,
+                    target = target,
+                    breakAccumulatedMs = savedBreakMs + deltaMs,
+                    breakStartElapsedMs = nowElapsed,
+                )
+
+                FocusTimerPhase.PAUSED,
+                FocusTimerPhase.BREAK_PAUSED,
+                FocusTimerPhase.AWAITING_LOG,
+                -> FocusTimerState(
+                    phase = phase,
+                    mode = mode,
+                    pomodoroWorkMinutes = snapWork,
+                    pomodoroBreakMinutes = snapBreak,
+                    target = target,
+                    accumulatedFocusMs = savedFocusMs,
+                    breakAccumulatedMs = savedBreakMs,
+                )
+
+                FocusTimerPhase.IDLE -> null
+            }
+        }.getOrNull() ?: FocusTimerState(
+            pomodoroWorkMinutes = workMin,
+            pomodoroBreakMinutes = breakMin,
+        )
+    }
+
+    private fun escapeLine(raw: String): String =
+        raw.replace("\\", "\\\\").replace("\n", "\\n")
+
+    private fun unescapeLine(encoded: String): String =
+        encoded.replace("\\n", "\n").replace("\\\\", "\\")
 }
 
 /**

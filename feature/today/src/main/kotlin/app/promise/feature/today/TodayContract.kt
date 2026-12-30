@@ -14,6 +14,10 @@ data class FlameHeroModel(
     val subtitle: String = "1 Signal or 50% tasks + 30m study lights your streak",
     val trailingStat: String = "0 / 30m",
     val progress: Float = 0f,
+    val meetsStreakTaskCondition: Boolean = false,
+    val meetsStreakStudyCondition: Boolean = false,
+    val completedSignals: Int = 0,
+    val totalSignals: Int = 0,
 ) {
     val isSuperStreak: Boolean get() = tier == DailyStreakTier.SUPER_STREAK
     val isStreakLit: Boolean get() = tier != DailyStreakTier.NONE
@@ -36,6 +40,8 @@ data class TodayToast(
 sealed interface TodayModal {
     data object None : TodayModal
 
+    data object FlameRules : TodayModal
+
     data class AddTask(
         val selectedKind: TaskKind,
         val draftTitle: String = "",
@@ -53,6 +59,8 @@ sealed interface TodayModal {
 
     data class TaskActions(
         val task: TodayTask,
+        val draftTitle: String = task.title,
+        val validationError: String? = null,
     ) : TodayModal
 
     data class RolloverReview(
@@ -92,12 +100,16 @@ sealed interface TodayIntent {
     data object RefreshRollover : TodayIntent
     data class ToggleTask(val taskId: String) : TodayIntent
     data class OpenAddTask(val initialKind: TaskKind) : TodayIntent
+    data object OpenQuickAddTask : TodayIntent
+    data object OpenFlameRules : TodayIntent
     data class UpdateDraftTitle(val value: String) : TodayIntent
     data class SelectDraftKind(val kind: TaskKind) : TodayIntent
     data object SubmitNewTask : TodayIntent
     data class AddPendingAsNoise(val title: String) : TodayIntent
     data class DeleteSignalAndReplace(val existingSignalId: String, val pendingTitle: String) : TodayIntent
     data class OpenTaskActions(val task: TodayTask) : TodayIntent
+    data class UpdateEditTaskTitle(val value: String) : TodayIntent
+    data object SaveEditTaskTitle : TodayIntent
     data class DeleteTask(val taskId: String) : TodayIntent
     data class ConvertTaskKind(val taskId: String, val targetKind: TaskKind) : TodayIntent
     data class TapRoutine(val routineId: String) : TodayIntent

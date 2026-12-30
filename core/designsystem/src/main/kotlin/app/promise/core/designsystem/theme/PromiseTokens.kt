@@ -40,7 +40,7 @@ data class PromiseColorScheme(
     val paper: Color = Color(0xFFF4F2FF),
     val paperLedge: Color = Color(0xFFDDDBE6),
     val textSecondary: Color = Color(0xFFA09FB1),
-    val textTertiary: Color = Color(0xFF646672),
+    val textTertiary: Color = Color(0xFF7D8091),
     val iconInactive: Color = Color(0xFF4F515E),
     val violet: Color = Color(0xFF9178E6),
     val violetDeep: Color = Color(0xFF1E174B),
@@ -52,7 +52,7 @@ data class PromiseColorScheme(
     val mintSoft: Color = Color(0xFF75E3BE),
     val rose: Color = Color(0xFFFF6A6B),
     val sun: Color = Color(0xFFF3B440),
-    val bubblegum: Color = Color(0xFFFF8AC8),
+    val bubblegum: Color = Color(0xFFFFBAE6),
     val sky: Color = Color(0xFFB5D1FF),
 )
 
@@ -122,9 +122,31 @@ data class PromiseTypographyScheme(
     val display: TextStyle = TextStyle(
         fontFamily = BricolageGrotesqueFamily,
         fontWeight = FontWeight.ExtraBold,
-        fontSize = 28.sp,
-        lineHeight = 31.5.sp,
-        letterSpacing = (-0.56).sp,
+        fontSize = 30.sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.6).sp,
+    ),
+    val timer: TextStyle = TextStyle(
+        fontFamily = BricolageGrotesqueFamily,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 74.sp,
+        lineHeight = 76.sp,
+        letterSpacing = (-2.0).sp,
+        fontFeatureSettings = "tnum",
+    ),
+    val wheel: TextStyle = TextStyle(
+        fontFamily = BricolageGrotesqueFamily,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 48.sp,
+        lineHeight = 48.sp,
+        letterSpacing = (-0.96).sp,
+    ),
+    val sectionTitle: TextStyle = TextStyle(
+        fontFamily = BricolageGrotesqueFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 21.sp,
+        lineHeight = 25.sp,
+        letterSpacing = (-0.35).sp,
     ),
     val headline: TextStyle = TextStyle(
         fontFamily = BricolageGrotesqueFamily,
@@ -136,9 +158,9 @@ data class PromiseTypographyScheme(
     val button: TextStyle = TextStyle(
         fontFamily = BricolageGrotesqueFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 19.sp,
+        fontSize = 18.5.sp,
         lineHeight = 19.sp,
-        letterSpacing = (-0.19).sp,
+        letterSpacing = (-0.18).sp,
     ),
     val stat: TextStyle = TextStyle(
         fontFamily = BricolageGrotesqueFamily,
@@ -150,46 +172,68 @@ data class PromiseTypographyScheme(
     val title: TextStyle = TextStyle(
         fontFamily = BricolageGrotesqueFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 17.sp,
-        lineHeight = 21.5.sp,
-        letterSpacing = (-0.17).sp,
+        fontSize = 16.5.sp,
+        lineHeight = 21.sp,
+        letterSpacing = (-0.16).sp,
     ),
     val sectionLabel: TextStyle = TextStyle(
         fontFamily = FigtreeFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp,
-        lineHeight = 19.sp,
+        fontSize = 14.5.sp,
+        lineHeight = 18.sp,
     ),
     val body: TextStyle = TextStyle(
         fontFamily = FigtreeFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 14.5.sp,
-        lineHeight = 19.5.sp,
+        fontSize = 14.sp,
+        lineHeight = 19.sp,
     ),
     val meta: TextStyle = TextStyle(
         fontFamily = FigtreeFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 14.sp,
-        lineHeight = 17.sp,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 13.5.sp,
+        lineHeight = 16.5.sp,
     ),
     val overlineCaps: TextStyle = TextStyle(
         fontFamily = FigtreeFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 12.5.sp,
-        lineHeight = 15.sp,
-        letterSpacing = 0.62.sp,
+        fontSize = 12.sp,
+        lineHeight = 14.5.sp,
+        letterSpacing = 0.6.sp,
     ),
 )
 
 object PromiseShapes {
     val card = RoundedCornerShape(24.dp)
+    val sheet = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     val wheelBox = RoundedCornerShape(26.dp)
+    val field = RoundedCornerShape(18.dp)
     val block = RoundedCornerShape(14.dp)
     val pill = CircleShape
 
     val cardRadius: Dp = 24.dp
+    val sheetRadius: Dp = 28.dp
     val wheelBoxRadius: Dp = 26.dp
+    val fieldRadius: Dp = 18.dp
     val blockRadius: Dp = 14.dp
+}
+
+object PromiseLedge {
+    val stroke: Dp = 1.5.dp
+    val compact: Dp = 3.5.dp
+    val chip: Dp = 4.dp
+    val card: Dp = 4.5.dp
+}
+
+object PromiseLayout {
+    val screenMargin: Dp = 16.dp
+    val topBarHeight: Dp = 56.dp
+    val sectionGap: Dp = 28.dp
+    val sectionHeaderGap: Dp = 12.dp
+    val cardGap: Dp = 10.dp
+    val rowPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 16.dp)
+    val minTouch: Dp = 48.dp
+    val maxContentWidth: Dp = 600.dp
 }
 
 object PromiseSpacing {
@@ -244,7 +288,7 @@ fun PromiseTheme(
     typography: PromiseTypographyScheme = PromiseTypographyScheme(),
     hapticsEnabled: Boolean = true,
     soundEffectsEnabled: Boolean = true,
-    soundPlayer: PromiseSoundPlayer = remember { AndroidSynthesizedSoundPlayer() },
+    soundPlayer: PromiseSoundPlayer = AndroidSynthesizedSoundPlayer.Shared,
     content: @Composable () -> Unit,
 ) {
     CompositionLocalProvider(

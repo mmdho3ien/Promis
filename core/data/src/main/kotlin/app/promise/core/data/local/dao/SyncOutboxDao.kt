@@ -29,4 +29,7 @@ interface SyncOutboxDao {
 
     @Query("UPDATE sync_outbox SET attemptCount = attemptCount + 1, lastError = :error WHERE key IN (:keys)")
     suspend fun recordFailures(keys: List<String>, error: String?)
+
+    @Query("DELETE FROM sync_outbox")
+    suspend fun clearAll()
 }

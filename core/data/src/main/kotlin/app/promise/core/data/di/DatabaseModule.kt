@@ -2,7 +2,9 @@ package app.promise.core.data.di
 
 import android.content.Context
 import androidx.room.Room
+import app.promise.core.data.local.LocalDatabaseResetter
 import app.promise.core.data.local.PromiseDatabase
+import app.promise.core.data.local.RoomDatabaseResetter
 import app.promise.core.data.local.RoomTransactionRunner
 import app.promise.core.data.local.TransactionRunner
 import app.promise.core.data.local.dao.GamificationStateDao
@@ -17,6 +19,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CoroutineDispatcher
 import javax.inject.Singleton
 
 @Module
@@ -37,6 +40,13 @@ object DatabaseModule {
     @Singleton
     fun provideTransactionRunner(database: PromiseDatabase): TransactionRunner =
         RoomTransactionRunner(database)
+
+    @Provides
+    @Singleton
+    fun provideLocalDatabaseResetter(
+        database: PromiseDatabase,
+        @IoDispatcher ioDispatcher: CoroutineDispatcher,
+    ): LocalDatabaseResetter = RoomDatabaseResetter(database, ioDispatcher)
 
     @Provides
     fun provideTodayTaskDao(db: PromiseDatabase): TodayTaskDao = db.todayTaskDao()

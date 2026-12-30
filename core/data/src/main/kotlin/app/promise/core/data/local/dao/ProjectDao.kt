@@ -37,6 +37,9 @@ interface ProjectDao {
     @Query("SELECT * FROM project_tasks WHERE projectId = :projectId AND isDeleted = 0")
     suspend fun getTasksForProject(projectId: String): List<ProjectTaskEntity>
 
+    @Query("SELECT * FROM project_tasks WHERE isDeleted = 0 AND isCompleted = 1")
+    suspend fun getAllCompletedTasks(): List<ProjectTaskEntity>
+
     @Query("SELECT * FROM project_tasks WHERE id = :taskId LIMIT 1")
     suspend fun getTaskById(taskId: String): ProjectTaskEntity?
 

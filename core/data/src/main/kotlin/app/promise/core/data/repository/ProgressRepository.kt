@@ -2,7 +2,9 @@ package app.promise.core.data.repository
 
 import app.promise.core.data.local.TransactionRunner
 import app.promise.core.data.local.dao.GamificationStateDao
+import app.promise.core.data.local.dao.StudyDao
 import app.promise.core.data.local.dao.SyncOutboxDao
+import app.promise.core.data.local.dao.TodayTaskDao
 import app.promise.core.data.local.dao.XpLedgerDao
 import app.promise.core.data.local.entity.UserGamificationStateEntity
 import app.promise.core.data.local.entity.UserPreferencesEntity
@@ -18,6 +20,7 @@ import app.promise.core.data.sync.SyncCoordinator
 import app.promise.core.data.sync.SyncScheduler
 import app.promise.core.domain.achievement.AchievementEngine
 import app.promise.core.domain.achievement.AchievementProgress
+import app.promise.core.domain.model.DailyStreakTier
 import app.promise.core.domain.model.StreakState
 import app.promise.core.domain.model.XpBooster
 import app.promise.core.domain.quest.ChestOpenResult
@@ -28,6 +31,8 @@ import app.promise.core.domain.quest.QuestTier
 import app.promise.core.domain.quest.WeeklyQuestCycle
 import app.promise.core.domain.rank.RankLadder
 import app.promise.core.domain.rank.RankProgress
+import app.promise.core.domain.streak.DailyActivitySnapshot
+import app.promise.core.domain.streak.StreakEngine
 import app.promise.core.domain.time.DayClock
 import app.promise.core.domain.xp.XpLedger
 import app.promise.core.domain.xp.XpReference
@@ -41,12 +46,26 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.random.Random
 
+data class DayStudyMinutes(
+    val date: LocalDate,
+    val minutes: Int,
+)
+
+data class DayFlameStatus(
+    val date: LocalDate,
+    val tier: DailyStreakTier,
+)
+
 data class ProgressOverview(
     val rankProgress: RankProgress,
     val streakState: StreakState,
     val activeBooster: XpBooster?,
     val weeklyQuestCycle: WeeklyQuestCycle?,
     val achievements: List<AchievementProgress>,
+    val displayedMainStreak: Int = streakState.currentMainStreak,
+    val todayStreakTier: DailyStreakTier = DailyStreakTier.NONE,
+    val last7DaysStudy: List<DayStudyMinutes> = emptyList(),
+    val last28DaysFlame: List<DayFlameStatus> = emptyList(),
 )
 
 data class OpenChestOutcome(
@@ -71,6 +90,8 @@ interface PreferencesRepository {
 class DefaultProgressRepository @Inject constructor(
     private val dayClock: DayClock,
     private val transactionRunner: TransactionRunner,
+    private val todayTaskDao: TodayTaskDao,
+    private val studyDao: StudyDao,
     private val xpLedgerDao: XpLedgerDao,
     private val gamificationStateDao: GamificationStateDao,
     private val syncOutboxDao: SyncOutboxDao,
@@ -81,18 +102,57 @@ class DefaultProgressRepository @Inject constructor(
 
     override fun observeProgressOverview(currentLogicalDate: LocalDate): Flow<ProgressOverview> {
         val anchorStr = dayClock.questWeekAnchorForDate(currentLogicalDate).toString()
+        val start28 = currentLogicalDate.minusDays(27)
+        val endExclusive = currentLogicalDate.plusDays(1)
+        val start28Str = start28.toString()
+        val endExclusiveStr = endExclusive.toString()
+
         return combine(
-            xpLedgerDao.observeAll(),
+            xpLedgerDao.observeTotalXp(),
             gamificationStateDao.observeState(),
             gamificationStateDao.observeWeeklyQuestCycle(anchorStr),
-        ) { xpEntities, stateEntity, questCycleEntity ->
-            val totalXp = XpLedger.totalXp(xpEntities.map { it.toDomain() })
+            todayTaskDao.observeInDateRange(start28Str, endExclusiveStr),
+            studyDao.observeSessionsInDateRange(start28Str, endExclusiveStr),
+        ) { rawTotalXp, stateEntity, questCycleEntity, rangeTasks, rangeSessions ->
+            val totalXp = rawTotalXp.coerceAtLeast(0)
             val rankProgress = RankLadder.progressForXp(totalXp)
             val safeState = stateEntity ?: UserGamificationStateEntity()
             val streakState = safeState.toStreakState()
             val activeBooster = safeState.toActiveBooster()?.takeIf {
                 it.isActiveAt(dayClock.nowInstant().toEpochMilli())
             }
+
+            val tasksByDate = rangeTasks.map { it.toDomain() }.groupBy { it.logicalDate }
+            val minutesByDate = rangeSessions.groupBy { LocalDate.parse(it.logicalDate) }
+                .mapValues { (_, list) -> list.sumOf { it.durationMinutes } }
+
+            val last28DaysFlame = (0L..27L).map { offset ->
+                val date = start28.plusDays(offset)
+                val snap = DailyActivitySnapshot.from(
+                    logicalDate = date,
+                    tasksForDay = tasksByDate[date].orEmpty(),
+                    loggedStudyMinutes = minutesByDate[date] ?: 0,
+                )
+                DayFlameStatus(
+                    date = date,
+                    tier = StreakEngine.evaluate(snap).tier,
+                )
+            }
+            val todayTier = last28DaysFlame.lastOrNull()?.tier ?: DailyStreakTier.NONE
+            val displayedMainStreak = StreakEngine.displayedMainStreak(
+                persistedStreak = streakState.currentMainStreak,
+                todayTier = todayTier,
+            )
+
+            val start7 = currentLogicalDate.minusDays(6)
+            val last7DaysStudy = (0L..6L).map { offset ->
+                val date = start7.plusDays(offset)
+                DayStudyMinutes(
+                    date = date,
+                    minutes = minutesByDate[date] ?: 0,
+                )
+            }
+
             val stats = sideEffects.computeAchievementStats(safeState, currentLogicalDate)
             val achievements = AchievementEngine.evaluate(
                 stats = stats,
@@ -105,6 +165,10 @@ class DefaultProgressRepository @Inject constructor(
                 activeBooster = activeBooster,
                 weeklyQuestCycle = questCycleEntity?.toDomain(),
                 achievements = achievements,
+                displayedMainStreak = displayedMainStreak,
+                todayStreakTier = todayTier,
+                last7DaysStudy = last7DaysStudy,
+                last28DaysFlame = last28DaysFlame,
             )
         }
     }
@@ -132,7 +196,8 @@ class DefaultProgressRepository @Inject constructor(
 
         val result = transactionRunner.runInTransaction {
             val cycleEntity = sideEffects.ensureCurrentWeeklyQuestCycle(today, now, random)
-            val reroll = QuestEngine.rerollQuest(cycleEntity.toDomain(), tier, random)
+            val drawContext = sideEffects.buildQuestDrawContext(today)
+            val reroll = QuestEngine.rerollQuest(cycleEntity.toDomain(), tier, random, drawContext)
             if (reroll is QuestRerollResult.Rerolled) {
                 val updated = reroll.updatedCycle.toEntity(now)
                 gamificationStateDao.upsertWeeklyQuestCycle(updated)

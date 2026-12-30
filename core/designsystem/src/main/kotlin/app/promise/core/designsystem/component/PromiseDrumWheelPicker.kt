@@ -22,13 +22,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import app.promise.core.designsystem.theme.BricolageGrotesqueFamily
 import app.promise.core.designsystem.theme.PromiseShapes
 import app.promise.core.designsystem.theme.PromiseTheme
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -37,9 +37,10 @@ import kotlin.math.abs
 
 /**
  * Tactile Night vertical Drum Wheel Picker (DESIGN.md):
- * - #090B18 wheel with centered #222430 highlight box (148 x 72dp, 26dp radius).
- * - Numbers in Bricolage Grotesque 800: selected 48sp #F4F2FF, ±1 36sp #A09FB1,
- *   ±2 28sp #646672, ±3 22sp #4F515E.
+ * - #090B18 wheel with centered #222430 highlight box (26dp radius).
+ * - Renders numbers at fixed 48sp (Bricolage Grotesque 800) and smoothly interpolates scale
+ *   (1f -> 0.75f -> 0.583f -> 0.458f = 48/36/28/22sp) and color from continuous scroll distance.
+ * - Enforces minimum 60dp item height so the highlight box never overlaps adjacent rows.
  * - Pure Compose Foundation snap fling + haptic ticks (zero Material).
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -57,10 +58,14 @@ fun PromiseDrumWheelPicker(
     require(values.isNotEmpty()) { "PromiseDrumWheelPicker requires at least one value." }
 
     val colors = PromiseTheme.colors
+    val type = PromiseTheme.typography
     val haptics = LocalHapticFeedback.current
     val hapticsEnabled by rememberUpdatedState(PromiseTheme.hapticsEnabled)
     val latestOnSelected by rememberUpdatedState(onValueSelected)
     val scope = rememberCoroutineScope()
+
+    val effectiveItemHeight = itemHeight.coerceAtLeast(60.dp)
+    val highlightHeight = (effectiveItemHeight + 4.dp).coerceAtMost(72.dp)
 
     val initialIndex = remember(values) {
         values.indexOf(selectedValue).coerceAtLeast(0)
@@ -107,7 +112,7 @@ fun PromiseDrumWheelPicker(
         }
     }
 
-    val totalHeight = itemHeight * (visibleSideCount * 2 + 1)
+    val totalHeight = effectiveItemHeight * (visibleSideCount * 2 + 1)
 
     Box(
         modifier = modifier
@@ -115,11 +120,11 @@ fun PromiseDrumWheelPicker(
             .height(totalHeight),
         contentAlignment = Alignment.Center,
     ) {
-        // Centered #222430 highlight box (148 x 72dp, 26dp radius)
+        // Centered #222430 highlight box (26dp radius, bounded to effectiveItemHeight)
         Box(
             modifier = Modifier
                 .width(highlightWidth)
-                .height(72.dp)
+                .height(highlightHeight)
                 .clip(PromiseShapes.wheelBox)
                 .background(colors.slateRaised),
         )
@@ -127,31 +132,41 @@ fun PromiseDrumWheelPicker(
         LazyColumn(
             state = listState,
             flingBehavior = flingBehavior,
-            contentPadding = PaddingValues(vertical = itemHeight * visibleSideCount),
+            contentPadding = PaddingValues(vertical = effectiveItemHeight * visibleSideCount),
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(totalHeight),
         ) {
             items(count = values.size, key = { values[it] }) { index ->
-                val distance = abs(index - centeredIndex)
-                val fontSize = when (distance) {
-                    0 -> 46.sp
-                    1 -> 34.sp
-                    2 -> 26.sp
-                    else -> 22.sp
+                val normalizedDistance by remember(index) {
+                    derivedStateOf {
+                        val layoutInfo = listState.layoutInfo
+                        val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+                        if (itemInfo == null || itemInfo.size == 0) {
+                            abs(index - centeredIndex).toFloat()
+                        } else {
+                            val viewportCenter =
+                                (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2f
+                            val itemCenter = itemInfo.offset + itemInfo.size / 2f
+                            abs(itemCenter - viewportCenter) / itemInfo.size.toFloat()
+                        }
+                    }
                 }
-                val textColor = when (distance) {
-                    0 -> colors.paper
-                    1 -> colors.textSecondary
-                    2 -> colors.textTertiary
-                    else -> colors.iconInactive
-                }
+
+                val scale = interpolateWheelScale(normalizedDistance)
+                val textColor = interpolateWheelColor(
+                    distance = normalizedDistance,
+                    center = colors.paper,
+                    near = colors.textSecondary,
+                    mid = colors.textTertiary,
+                    far = colors.iconInactive,
+                )
 
                 Box(
                     modifier = Modifier
                         .width(highlightWidth)
-                        .height(itemHeight)
+                        .height(effectiveItemHeight)
                         .clickable(
                             onClick = {
                                 if (index != centeredIndex) {
@@ -163,17 +178,37 @@ fun PromiseDrumWheelPicker(
                 ) {
                     PromiseText(
                         text = valueFormatter(values[index]),
-                        style = PromiseTheme.typography.display.copy(
-                            fontFamily = BricolageGrotesqueFamily,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = fontSize,
-                            lineHeight = fontSize,
-                        ),
+                        style = type.wheel,
                         color = textColor,
                         maxLines = 1,
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                        },
                     )
                 }
             }
         }
     }
 }
+
+private fun interpolateWheelScale(distance: Float): Float = when {
+    distance <= 1f -> lerpFloat(1f, 0.75f, distance.coerceIn(0f, 1f))
+    distance <= 2f -> lerpFloat(0.75f, 0.583f, (distance - 1f).coerceIn(0f, 1f))
+    else -> lerpFloat(0.583f, 0.458f, (distance - 2f).coerceIn(0f, 1f))
+}
+
+private fun interpolateWheelColor(
+    distance: Float,
+    center: Color,
+    near: Color,
+    mid: Color,
+    far: Color,
+): Color = when {
+    distance <= 1f -> lerpColor(center, near, distance.coerceIn(0f, 1f))
+    distance <= 2f -> lerpColor(near, mid, (distance - 1f).coerceIn(0f, 1f))
+    else -> lerpColor(mid, far, (distance - 2f).coerceIn(0f, 1f))
+}
+
+private fun lerpFloat(start: Float, end: Float, fraction: Float): Float =
+    start + (end - start) * fraction

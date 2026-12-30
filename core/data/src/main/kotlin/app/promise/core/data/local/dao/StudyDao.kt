@@ -55,6 +55,9 @@ interface StudyDao {
     @Query("SELECT * FROM homeworks WHERE isDeleted = 0 ORDER BY isCompleted ASC, dueDate ASC")
     fun observeHomeworks(): Flow<List<HomeworkEntity>>
 
+    @Query("SELECT * FROM homeworks WHERE isDeleted = 0 AND isCompleted = 1")
+    suspend fun getAllCompletedHomeworks(): List<HomeworkEntity>
+
     @Query("SELECT * FROM homeworks WHERE id = :homeworkId LIMIT 1")
     suspend fun getHomeworkById(homeworkId: String): HomeworkEntity?
 
@@ -110,6 +113,9 @@ interface StudyDao {
     // --- Study Sessions ---
     @Query("SELECT * FROM study_sessions WHERE logicalDate = :logicalDate AND isDeleted = 0 ORDER BY completedAtEpochMs DESC")
     fun observeSessionsForDate(logicalDate: String): Flow<List<StudySessionEntity>>
+
+    @Query("SELECT * FROM study_sessions WHERE logicalDate >= :fromDate AND logicalDate < :toDateExclusive AND isDeleted = 0 ORDER BY completedAtEpochMs DESC")
+    fun observeSessionsInDateRange(fromDate: String, toDateExclusive: String): Flow<List<StudySessionEntity>>
 
     @Query("SELECT * FROM study_sessions WHERE logicalDate = :logicalDate AND isDeleted = 0")
     suspend fun getSessionsForDate(logicalDate: String): List<StudySessionEntity>

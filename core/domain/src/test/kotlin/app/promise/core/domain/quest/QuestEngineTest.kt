@@ -191,6 +191,46 @@ class QuestEngineTest {
         assertThat(second).isEqualTo(ChestOpenResult.AlreadyOpened)
     }
 
+    @Test
+    fun `context-aware drawWeeklyCycle excludes impossible exam, routine, and mid-week streak quests`() {
+        val midWeekNoExamsNoRoutines = QuestDrawContext(
+            hasActiveExams = false,
+            hasActiveRoutines = false,
+            remainingDaysInWeek = 3,
+            hasActiveProjects = false,
+        )
+        repeat(40) { seed ->
+            val cycle = QuestEngine.drawWeeklyCycle(
+                weekAnchorSaturday = saturdayAnchor,
+                random = Random(seed),
+                context = midWeekNoExamsNoRoutines,
+            )
+            val templates = cycle.allQuests.map { it.template }
+            assertThat(templates).doesNotContain(QuestTemplate.BRONZE_EXAM_STAGE_4)
+            assertThat(templates).doesNotContain(QuestTemplate.SILVER_EXAM_STAGE_8)
+            assertThat(templates).doesNotContain(QuestTemplate.BRONZE_ROUTINE_2)
+            assertThat(templates).doesNotContain(QuestTemplate.SILVER_ROUTINE_4)
+            assertThat(templates).doesNotContain(QuestTemplate.GOLD_FULL_WEEK_STREAK_7)
+            assertThat(templates).doesNotContain(QuestTemplate.GOLD_SUPER_STREAK_5)
+            assertThat(templates).doesNotContain(QuestTemplate.GOLD_PROJECT_OR_STAGES)
+        }
+    }
+
+    @Test
+    fun `context-aware rerollQuest respects workspace eligibility`() {
+        val noExamsContext = QuestDrawContext(hasActiveExams = false, hasActiveRoutines = true, remainingDaysInWeek = 7)
+        val cycle = WeeklyQuestCycle(
+            weekAnchorSaturday = saturdayAnchor,
+            bronze = ActiveWeeklyQuest(QuestTemplate.BRONZE_EXAM_STAGE_4),
+            silver = ActiveWeeklyQuest(QuestTemplate.SILVER_STUDY_300),
+            gold = ActiveWeeklyQuest(QuestTemplate.GOLD_STUDY_600),
+        )
+        repeat(20) { seed ->
+            val res = QuestEngine.rerollQuest(cycle, QuestTier.BRONZE, Random(seed), noExamsContext) as QuestRerollResult.Rerolled
+            assertThat(res.newTemplate).isNotEqualTo(QuestTemplate.BRONZE_EXAM_STAGE_4)
+        }
+    }
+
     private fun completedCycle() = WeeklyQuestCycle(
         weekAnchorSaturday = saturdayAnchor,
         bronze = ActiveWeeklyQuest(QuestTemplate.BRONZE_SIGNAL_4, 4, 0, isCompleted = true, isRewardClaimed = true),

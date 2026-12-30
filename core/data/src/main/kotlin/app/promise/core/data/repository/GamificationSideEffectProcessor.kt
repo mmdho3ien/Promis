@@ -22,7 +22,9 @@ import app.promise.core.domain.achievement.AchievementLevelUp
 import app.promise.core.domain.achievement.AchievementStats
 import app.promise.core.domain.model.DailyStreakTier
 import app.promise.core.domain.model.TaskKind
+import app.promise.core.domain.model.TaskOrigin
 import app.promise.core.domain.quest.ActiveWeeklyQuest
+import app.promise.core.domain.quest.QuestDrawContext
 import app.promise.core.domain.quest.QuestEngine
 import app.promise.core.domain.quest.WeeklyQuestMetrics
 import app.promise.core.domain.rank.RankLadder
@@ -90,6 +92,27 @@ class GamificationSideEffectProcessor @Inject constructor(
     }
 
     /**
+     * Builds the real-time workspace context so Weekly Quest draw & reroll avoid unreachable
+     * targets (e.g., exam-stage quests without active exams, or 5-day quests with 2 days left).
+     */
+    suspend fun buildQuestDrawContext(logicalDate: LocalDate = dayClock.logicalDateAt()): QuestDrawContext {
+        val anchor = dayClock.questWeekAnchorForDate(logicalDate)
+        val weekEndInclusive = anchor.plusDays(6)
+        val remainingDays = (weekEndInclusive.toEpochDay() - logicalDate.toEpochDay())
+            .toInt()
+            .coerceIn(0, 6) + 1
+        val hasActiveExams = studyDao.getActiveAndArchivedExams().any { !it.isArchived }
+        val hasActiveRoutines = routineDao.getActiveRoutines().isNotEmpty()
+        val hasActiveProjects = projectDao.getActiveProjects().any { !it.clearBonusAwarded }
+        return QuestDrawContext(
+            hasActiveExams = hasActiveExams,
+            hasActiveRoutines = hasActiveRoutines,
+            remainingDaysInWeek = remainingDays,
+            hasActiveProjects = hasActiveProjects,
+        )
+    }
+
+    /**
      * Ensures the current Saturday WeeklyQuestCycle exists in Room (auto-drawing if a new
      * Saturday 04:00 AM cycle has begun) and returns its entity.
      */
@@ -102,7 +125,8 @@ class GamificationSideEffectProcessor @Inject constructor(
         val existing = gamificationStateDao.getWeeklyQuestCycle(anchor.toString())
         if (existing != null) return existing
 
-        val drawn = QuestEngine.drawWeeklyCycle(anchor, random).toEntity(nowEpochMs)
+        val drawContext = buildQuestDrawContext(logicalDate)
+        val drawn = QuestEngine.drawWeeklyCycle(anchor, random, drawContext).toEntity(nowEpochMs)
         gamificationStateDao.upsertWeeklyQuestCycle(drawn)
         syncOutboxDao.enqueue(
             SyncCoordinator.outboxUpsert(
@@ -259,9 +283,8 @@ class GamificationSideEffectProcessor @Inject constructor(
         val completedSignalTasks = weekTasks.count { it.kind == TaskKind.SIGNAL && it.isCompleted }
 
         // Count active exam stage XP earnings & cleared projects within this Saturday..Friday week
-        val weekEvents = xpLedgerDao.getAll()
+        val weekEvents = xpLedgerDao.getInDateRange(startStr, endStr)
             .map { it.toDomain() }
-            .filter { !it.logicalDate.isBefore(weekAnchor) && it.logicalDate.isBefore(weekEndExclusive) }
 
         val completedExamStages = weekEvents
             .filter { it.source == XpSource.EXAM_STAGE }
@@ -323,7 +346,20 @@ class GamificationSideEffectProcessor @Inject constructor(
         val totalStudyMinutes = studyDao.getTotalStudyMinutes()
         val completedExamStages = studyDao.getAllActiveExamProgress().sumOf { it.toDomain().completedStagesCount }
         val aceScores = studyDao.getActiveAndArchivedExams().count { (it.score ?: 0) >= 18 }
-        val completedTasks = todayTaskDao.getAllCompleted().size
+        val completedToday = todayTaskDao.getAllCompleted()
+        val linkedProjectTaskIds = completedToday
+            .filter { it.origin == TaskOrigin.PROJECT.name }
+            .mapNotNull { it.sourceId }
+            .toSet()
+        val linkedHomeworkIds = completedToday
+            .filter { it.origin == TaskOrigin.HOMEWORK.name }
+            .mapNotNull { it.sourceId }
+            .toSet()
+        val directCompletedProjectTasks = projectDao.getAllCompletedTasks()
+            .count { it.id !in linkedProjectTaskIds }
+        val directCompletedHomeworks = studyDao.getAllCompletedHomeworks()
+            .count { it.id !in linkedHomeworkIds }
+        val completedTasks = completedToday.size + directCompletedProjectTasks + directCompletedHomeworks
         val clearedProjects = projectDao.getActiveProjects().count { it.clearBonusAwarded }
 
         // Include live today qualification so achievements feel responsive immediately

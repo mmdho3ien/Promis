@@ -2,7 +2,7 @@ name: Android CI & APK Build
 
 on:
   push:
-    branches: [ "main", "phase/**" ]
+    branches: [ "main", "phase/**", "phase-*/*" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
@@ -50,7 +50,7 @@ jobs:
           fi
 
       - name: Verify Zero Material dependencies & Run Unit Tests
-        run: ./gradlew verifyZeroMaterial testDebugUnitTest --stacktrace
+        run: ./gradlew verifyZeroMaterial :core:domain:test testDebugUnitTest --stacktrace
 
       - name: Assemble Signed Debug & Release APKs
         env:

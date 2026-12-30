@@ -26,6 +26,7 @@ import app.promise.core.data.local.entity.UserPreferencesEntity
 import app.promise.core.data.local.entity.WeeklyQuestCycleEntity
 import app.promise.core.data.local.entity.XpEventEntity
 import app.promise.core.data.local.mapper.PromiseJson
+import app.promise.core.data.time.TestModeClockController
 import app.promise.core.domain.time.DayClock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,10 +40,11 @@ import javax.inject.Singleton
 /**
  * Coordinates two-way offline-first cloud sync between local Room and Cloud Firestore:
  * 1. Push pending [SyncOutboxEntity] batches to Firestore.
- * 2. Pull remote changes updated since `lastSyncEpochMs`.
+ * 2. Pull remote changes updated since `lastSyncEpochMs` (with a 5-minute skew overlap).
  * 3. Merge into Room atomically via [SyncMergePolicy] (append-only XP union + LWW + monotonic guards).
  *
- * Never blocks UI; degrades cleanly to [SyncStatus.LocalOnly] when signed out or unconfigured.
+ * Never blocks UI; degrades cleanly to [SyncStatus.LocalOnly] when signed out, unconfigured,
+ * or while QA Test Mode is active (preventing test mutations from polluting Firestore).
  */
 @Singleton
 class SyncCoordinator @Inject constructor(
@@ -57,12 +59,17 @@ class SyncCoordinator @Inject constructor(
     private val xpLedgerDao: XpLedgerDao,
     private val gamificationStateDao: GamificationStateDao,
     private val syncOutboxDao: SyncOutboxDao,
+    private val testModeClockController: TestModeClockController,
 ) {
     private val syncMutex = Mutex()
     private val _syncStatus = MutableStateFlow<SyncStatus>(SyncStatus.LocalOnly)
     val syncStatus: StateFlow<SyncStatus> = _syncStatus.asStateFlow()
 
     suspend fun syncNow(): SyncRunOutcome = syncMutex.withLock {
+        if (testModeClockController.testModeEnabled.value) {
+            _syncStatus.value = SyncStatus.LocalOnly
+            return@withLock SyncRunOutcome.SkippedLocalOnly
+        }
         val userId = authRepository.currentUserIdOrNull()
         if (userId == null || !remoteDataSource.isAvailable()) {
             _syncStatus.value = SyncStatus.LocalOnly
@@ -93,12 +100,17 @@ class SyncCoordinator @Inject constructor(
                 pushedTotal += pending.size
             }
 
-            // 2. Pull incremental remote changes since lastSyncEpochMs
+            // 2. Pull incremental remote changes since lastSyncEpochMs (with 5-min clock-skew overlap)
             val currentPrefs = gamificationStateDao.getPreferences() ?: UserPreferencesEntity()
             val sinceEpochMs = currentPrefs.lastSyncEpochMs
+            val pullSinceEpochMs = if (sinceEpochMs > 0L) {
+                (sinceEpochMs - PULL_CLOCK_SKEW_OVERLAP_MS).coerceAtLeast(0L)
+            } else {
+                0L
+            }
             val pulledByCollection = LinkedHashMap<String, List<RemoteSyncDocument>>()
             for (collection in SyncCollections.ALL_COLLECTIONS) {
-                val docs = remoteDataSource.pullDocumentsSince(userId, collection, sinceEpochMs)
+                val docs = remoteDataSource.pullDocumentsSince(userId, collection, pullSinceEpochMs)
                 if (docs.isNotEmpty()) {
                     pulledByCollection[collection] = docs
                     pulledTotal += docs.size
@@ -131,6 +143,24 @@ class SyncCoordinator @Inject constructor(
             _syncStatus.value = SyncStatus.Error(message = message, pendingCount = remaining)
             SyncRunOutcome.TransientFailure(message)
         }
+    }
+
+    /**
+     * Resets the incremental sync pull cursor so the next sync performs a full cloud pull
+     * (used on first Google Sign-In or when switching Google accounts).
+     */
+    suspend fun resetLastSyncCursor() {
+        transactionRunner.runInTransaction {
+            val current = gamificationStateDao.getPreferences() ?: UserPreferencesEntity()
+            gamificationStateDao.upsertPreferences(current.copy(lastSyncEpochMs = 0L))
+        }
+    }
+
+    /**
+     * Clears pending outbox records (e.g., before switching to a different Google account).
+     */
+    suspend fun clearLocalOutbox() {
+        syncOutboxDao.clearAll()
     }
 
     /**
@@ -338,9 +368,17 @@ class SyncCoordinator @Inject constructor(
     }
 
     private inline fun <reified T> decodeOrNull(json: String): T? =
-        runCatching { PromiseJson.instance.decodeFromString<T>(json) }.getOrNull()
+        runCatching { PromiseJson.instance.decodeFromString<T>(json) }
+            .onFailure { err ->
+                runCatching {
+                    android.util.Log.w("PromiseSync", "Skipping corrupt ${T::class.simpleName} payload: ${err.message}")
+                }
+            }
+            .getOrNull()
 
     companion object {
+        const val PULL_CLOCK_SKEW_OVERLAP_MS: Long = 5L * 60L * 1000L
+
         fun outboxUpsert(
             collection: String,
             documentId: String,

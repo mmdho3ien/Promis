@@ -67,6 +67,8 @@ interface ProjectRepository {
     suspend fun deleteProject(projectId: String): GamificationFeedback
 
     suspend fun addProjectTask(projectId: String, title: String, kind: TaskKind): ProjectTask
+    suspend fun updateProjectTask(taskId: String, newTitle: String, newKind: TaskKind): ToggleProjectTaskKindResult =
+        ToggleProjectTaskKindResult.NotFound
     suspend fun toggleProjectTaskKind(taskId: String): ToggleProjectTaskKindResult
     suspend fun toggleProjectTaskCompletion(taskId: String): GamificationFeedback
     suspend fun deleteProjectTask(taskId: String): GamificationFeedback
@@ -260,6 +262,50 @@ class DefaultProjectRepository @Inject constructor(
         }
         syncScheduler.requestImmediateSync()
         return task
+    }
+
+    override suspend fun updateProjectTask(
+        taskId: String,
+        newTitle: String,
+        newKind: TaskKind,
+    ): ToggleProjectTaskKindResult {
+        val trimmed = newTitle.trim()
+        require(trimmed.isNotEmpty()) { "Project task title must not be blank." }
+
+        val existing = projectDao.getTaskById(taskId) ?: return ToggleProjectTaskKindResult.NotFound
+        if (existing.isDeleted) return ToggleProjectTaskKindResult.NotFound
+
+        val now = dayClock.nowInstant().toEpochMilli()
+        if (trimmed != existing.title) {
+            transactionRunner.runInTransaction {
+                val renamed = existing.copy(title = trimmed, updatedAtEpochMs = now)
+                projectDao.upsertTask(renamed)
+                syncOutboxDao.enqueue(
+                    SyncCoordinator.outboxUpsert(
+                        SyncCollections.PROJECT_TASKS, renamed.id, PromiseJson.instance.encodeToString(renamed), now,
+                    ),
+                )
+                val syncedToday = todayTaskDao.getByOriginAndSource(TaskOrigin.PROJECT.name, taskId)
+                for (td in syncedToday) {
+                    val renamedToday = td.copy(title = trimmed, updatedAtEpochMs = now)
+                    todayTaskDao.upsert(renamedToday)
+                    syncOutboxDao.enqueue(
+                        SyncCoordinator.outboxUpsert(
+                            SyncCollections.TODAY_TASKS, renamedToday.id, PromiseJson.instance.encodeToString(renamedToday), now,
+                        ),
+                    )
+                }
+            }
+            syncScheduler.requestImmediateSync()
+        }
+
+        val currentKind = runCatching { TaskKind.valueOf(existing.kind) }.getOrDefault(TaskKind.NOISE)
+        if (newKind != currentKind) {
+            return toggleProjectTaskKind(taskId)
+        }
+
+        val refreshed = projectDao.getTaskById(taskId)?.toDomain() ?: return ToggleProjectTaskKindResult.NotFound
+        return ToggleProjectTaskKindResult.Updated(task = refreshed)
     }
 
     override suspend fun toggleProjectTaskKind(taskId: String): ToggleProjectTaskKindResult {

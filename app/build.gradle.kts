@@ -19,8 +19,8 @@ android {
         applicationId = "app.promise"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -47,7 +47,16 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            val releaseSigning = signingConfigs.findByName("release")
+            if (releaseSigning == null) {
+                if (System.getenv("PROMISE_REQUIRE_RELEASE_KEYSTORE") == "true") {
+                    throw GradleException(
+                        "PROMISE_KEYSTORE_PATH must point to a valid release keystore when PROMISE_REQUIRE_RELEASE_KEYSTORE=true.",
+                    )
+                }
+                logger.warn("Promise: PROMISE_KEYSTORE_PATH not set; release build falls back to debug keystore (not for distribution).")
+            }
+            signingConfig = releaseSigning ?: signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

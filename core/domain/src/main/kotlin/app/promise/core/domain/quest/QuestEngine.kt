@@ -151,6 +151,40 @@ sealed interface ChestOpenResult {
 }
 
 /**
+ * Optional workspace context used when drawing or rerolling weekly quests so users are never
+ * dealt mathematically impossible quests (e.g. Exam quests with zero active exams, Routine quests
+ * with zero active routines, or a full 7-day streak quest mid-week).
+ */
+data class QuestDrawContext(
+    val hasActiveExams: Boolean = true,
+    val hasActiveRoutines: Boolean = true,
+    val remainingDaysInWeek: Int = 7,
+    val hasActiveProjects: Boolean = true,
+) {
+    fun isEligible(template: QuestTemplate): Boolean = when (template) {
+        QuestTemplate.BRONZE_EXAM_STAGE_4,
+        QuestTemplate.SILVER_EXAM_STAGE_8,
+        -> hasActiveExams
+
+        QuestTemplate.BRONZE_ROUTINE_2 -> hasActiveRoutines && remainingDaysInWeek >= 2
+        QuestTemplate.SILVER_ROUTINE_4 -> hasActiveRoutines && remainingDaysInWeek >= 4
+
+        QuestTemplate.BRONZE_STREAK_3 -> remainingDaysInWeek >= 3
+        QuestTemplate.SILVER_SUPER_STREAK_3 -> remainingDaysInWeek >= 3
+        QuestTemplate.GOLD_SUPER_STREAK_5 -> remainingDaysInWeek >= 5
+        QuestTemplate.GOLD_FULL_WEEK_STREAK_7 -> remainingDaysInWeek >= 7
+
+        QuestTemplate.GOLD_PROJECT_OR_STAGES -> hasActiveProjects || hasActiveExams
+
+        else -> true
+    }
+
+    companion object {
+        val UNRESTRICTED = QuestDrawContext()
+    }
+}
+
+/**
  * Weekly Quests, 1x Weekly Reroll, and Reward Chest engine (PRD v1.3 §4.4).
  *
  * - Resets every Saturday at 04:00 AM (anchor supplied by DayClock.questWeekAnchorAt).
@@ -163,13 +197,23 @@ object QuestEngine {
     fun poolFor(tier: QuestTier): List<QuestTemplate> =
         QuestTemplate.entries.filter { it.tier == tier }
 
+    fun eligiblePoolFor(
+        tier: QuestTier,
+        context: QuestDrawContext = QuestDrawContext.UNRESTRICTED,
+    ): List<QuestTemplate> {
+        val full = poolFor(tier)
+        val filtered = full.filter { context.isEligible(it) }
+        return filtered.ifEmpty { full }
+    }
+
     fun drawWeeklyCycle(
         weekAnchorSaturday: LocalDate,
         random: Random = Random.Default,
+        context: QuestDrawContext = QuestDrawContext.UNRESTRICTED,
     ): WeeklyQuestCycle {
-        val bronzePool = poolFor(QuestTier.BRONZE)
-        val silverPool = poolFor(QuestTier.SILVER)
-        val goldPool = poolFor(QuestTier.GOLD)
+        val bronzePool = eligiblePoolFor(QuestTier.BRONZE, context)
+        val silverPool = eligiblePoolFor(QuestTier.SILVER, context)
+        val goldPool = eligiblePoolFor(QuestTier.GOLD, context)
 
         return WeeklyQuestCycle(
             weekAnchorSaturday = weekAnchorSaturday,
@@ -189,6 +233,7 @@ object QuestEngine {
         cycle: WeeklyQuestCycle,
         tier: QuestTier,
         random: Random = Random.Default,
+        context: QuestDrawContext = QuestDrawContext.UNRESTRICTED,
     ): QuestRerollResult {
         if (cycle.rerollUsed) return QuestRerollResult.RerollAlreadyUsed
 
@@ -197,7 +242,10 @@ object QuestEngine {
             return QuestRerollResult.QuestAlreadyCompleted
         }
 
-        val candidates = poolFor(tier).filter { it != current.template }
+        val eligibleDifferent = eligiblePoolFor(tier, context).filter { it != current.template }
+        val candidates = eligibleDifferent.ifEmpty {
+            poolFor(tier).filter { it != current.template }
+        }
         val chosen = candidates[random.nextInt(candidates.size)]
         val updated = cycle
             .withQuest(ActiveWeeklyQuest(template = chosen))

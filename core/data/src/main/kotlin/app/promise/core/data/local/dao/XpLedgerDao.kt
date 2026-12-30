@@ -9,11 +9,17 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface XpLedgerDao {
+    @Query("SELECT COALESCE(SUM(deltaXp), 0) FROM xp_events")
+    fun observeTotalXp(): Flow<Int>
+
     @Query("SELECT * FROM xp_events ORDER BY timestampEpochMs ASC")
     fun observeAll(): Flow<List<XpEventEntity>>
 
     @Query("SELECT * FROM xp_events ORDER BY timestampEpochMs ASC")
     suspend fun getAll(): List<XpEventEntity>
+
+    @Query("SELECT * FROM xp_events WHERE logicalDate >= :fromDate AND logicalDate < :toDateExclusive ORDER BY timestampEpochMs ASC")
+    suspend fun getInDateRange(fromDate: String, toDateExclusive: String): List<XpEventEntity>
 
     @Query("SELECT * FROM xp_events WHERE logicalDate = :logicalDate ORDER BY timestampEpochMs ASC")
     suspend fun getForDate(logicalDate: String): List<XpEventEntity>

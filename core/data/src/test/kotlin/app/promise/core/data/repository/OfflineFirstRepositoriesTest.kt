@@ -1,5 +1,10 @@
 package app.promise.core.data.repository
 
+import app.promise.core.data.auth.AuthState
+import app.promise.core.data.backup.LocalBackupImportResult
+import app.promise.core.data.backup.LocalBackupManager
+import app.promise.core.data.fakes.FakeAuthRepository
+import app.promise.core.data.fakes.FakeCloudSyncRemoteDataSource
 import app.promise.core.data.fakes.FakeDayClock
 import app.promise.core.data.fakes.FakeGamificationStateDao
 import app.promise.core.data.fakes.FakeProjectDao
@@ -7,12 +12,15 @@ import app.promise.core.data.fakes.FakeRoutineDao
 import app.promise.core.data.fakes.FakeStudyDao
 import app.promise.core.data.fakes.FakeSyncOutboxDao
 import app.promise.core.data.fakes.FakeSyncScheduler
+import app.promise.core.data.fakes.FakeTestModeClockController
 import app.promise.core.data.fakes.FakeTodayTaskDao
 import app.promise.core.data.fakes.FakeXpLedgerDao
 import app.promise.core.data.fakes.ImmediateTransactionRunner
+import app.promise.core.data.local.LocalDatabaseResetter
 import app.promise.core.data.local.entity.UserGamificationStateEntity
 import app.promise.core.data.local.mapper.toDomain
 import app.promise.core.data.local.mapper.toEntity
+import app.promise.core.data.sync.SyncCoordinator
 import app.promise.core.domain.achievement.AchievementCategory
 import app.promise.core.domain.model.DailyStreakTier
 import app.promise.core.domain.model.ExamStage
@@ -59,6 +67,7 @@ class OfflineFirstRepositoriesTest {
     private lateinit var routineRepo: DefaultRoutineRepository
     private lateinit var progressRepo: DefaultProgressRepository
     private lateinit var prefsRepo: DefaultPreferencesRepository
+    private lateinit var backupManager: LocalBackupManager
 
     private val today = LocalDate.of(2026, 12, 27)
 
@@ -75,6 +84,7 @@ class OfflineFirstRepositoriesTest {
         syncScheduler = FakeSyncScheduler()
         celebrationBus = CelebrationEventBus()
         val tx = ImmediateTransactionRunner()
+        val testModeClock = FakeTestModeClockController()
 
         sideEffects = GamificationSideEffectProcessor(
             dayClock = clock,
@@ -100,6 +110,7 @@ class OfflineFirstRepositoriesTest {
             syncOutboxDao = outboxDao,
             sideEffects = sideEffects,
             syncScheduler = syncScheduler,
+            celebrationBus = celebrationBus,
         )
 
         studyRepo = DefaultStudyRepository(
@@ -113,6 +124,7 @@ class OfflineFirstRepositoriesTest {
             todayRepository = todayRepo,
             sideEffects = sideEffects,
             syncScheduler = syncScheduler,
+            celebrationBus = celebrationBus,
         )
 
         projectRepo = DefaultProjectRepository(
@@ -137,11 +149,14 @@ class OfflineFirstRepositoriesTest {
             syncOutboxDao = outboxDao,
             sideEffects = sideEffects,
             syncScheduler = syncScheduler,
+            celebrationBus = celebrationBus,
         )
 
         progressRepo = DefaultProgressRepository(
             dayClock = clock,
             transactionRunner = tx,
+            todayTaskDao = todayDao,
+            studyDao = studyDao,
             xpLedgerDao = xpDao,
             gamificationStateDao = stateDao,
             syncOutboxDao = outboxDao,
@@ -156,6 +171,46 @@ class OfflineFirstRepositoriesTest {
             gamificationStateDao = stateDao,
             syncOutboxDao = outboxDao,
             syncScheduler = syncScheduler,
+        )
+
+        val resetter = object : LocalDatabaseResetter {
+            override suspend fun clearAllLocalTables() {
+                todayDao.clear()
+                projectDao.clear()
+                studyDao.clear()
+                routineDao.clear()
+                xpDao.clear()
+                stateDao.clear()
+                outboxDao.clear()
+            }
+        }
+        val coordinator = SyncCoordinator(
+            authRepository = FakeAuthRepository(AuthState.SignedOut),
+            remoteDataSource = FakeCloudSyncRemoteDataSource(available = false),
+            transactionRunner = tx,
+            dayClock = clock,
+            todayTaskDao = todayDao,
+            projectDao = projectDao,
+            studyDao = studyDao,
+            routineDao = routineDao,
+            xpLedgerDao = xpDao,
+            gamificationStateDao = stateDao,
+            syncOutboxDao = outboxDao,
+            testModeClockController = testModeClock,
+        )
+        backupManager = LocalBackupManager(
+            dayClock = clock,
+            transactionRunner = tx,
+            databaseResetter = resetter,
+            todayTaskDao = todayDao,
+            projectDao = projectDao,
+            studyDao = studyDao,
+            routineDao = routineDao,
+            xpLedgerDao = xpDao,
+            gamificationStateDao = stateDao,
+            syncCoordinator = coordinator,
+            syncScheduler = syncScheduler,
+            testModeClockController = testModeClock,
         )
     }
 
@@ -549,5 +604,156 @@ class OfflineFirstRepositoriesTest {
         val second = chestQueue[1] as PromiseCelebrationEvent.RankUp
         assertThat(second.previousRank).isEqualTo(RankTier.NOVICE)
         assertThat(second.newRank).isEqualTo(RankTier.EMBER)
+    }
+
+    @Test
+    fun `ProgressOverview displayedMainStreak matches Today live streak and builds 7d study and 28d flame history`() = runTest {
+        val sat = clock.questWeekAnchorAt()
+        stateDao.upsertWeeklyQuestCycle(
+            WeeklyQuestCycle(
+                weekAnchorSaturday = sat,
+                bronze = ActiveWeeklyQuest(QuestTemplate.BRONZE_STREAK_3),
+                silver = ActiveWeeklyQuest(QuestTemplate.SILVER_SUPER_STREAK_3),
+                gold = ActiveWeeklyQuest(QuestTemplate.GOLD_FULL_WEEK_STREAK_7),
+            ).toEntity(1L),
+        )
+
+        val book = studyRepo.createBookWithChapters("Systems", 0xFF9178E6, 2)
+        val s1 = (todayRepo.addTask(today, "Ship feature", TaskKind.SIGNAL) as AddTodayTaskResult.Added).task
+        todayRepo.toggleTaskCompletion(s1.id)
+        studyRepo.logStudySession(StudyTargetType.BOOK, book.id, 45, StudyOutputTag.PRACTICE)
+
+        val todaySnap = todayRepo.observeTodaySnapshot(today).first()
+        val progressOverview = progressRepo.observeProgressOverview(today).first()
+
+        assertThat(todaySnap.displayedMainStreak).isEqualTo(1)
+        assertThat(progressOverview.displayedMainStreak).isEqualTo(todaySnap.displayedMainStreak)
+        assertThat(progressOverview.todayStreakTier).isEqualTo(DailyStreakTier.STREAK)
+        assertThat(progressOverview.last7DaysStudy).hasSize(7)
+        assertThat(progressOverview.last7DaysStudy.last().minutes).isEqualTo(45)
+        assertThat(progressOverview.last28DaysFlame).hasSize(28)
+        assertThat(progressOverview.last28DaysFlame.last().tier).isEqualTo(DailyStreakTier.STREAK)
+    }
+
+    @Test
+    fun `Task Crusher counts direct Project and Homework completions without double-counting Today-linked ones`() = runTest {
+        val sat = clock.questWeekAnchorAt()
+        stateDao.upsertWeeklyQuestCycle(
+            WeeklyQuestCycle(
+                weekAnchorSaturday = sat,
+                bronze = ActiveWeeklyQuest(QuestTemplate.BRONZE_STREAK_3),
+                silver = ActiveWeeklyQuest(QuestTemplate.SILVER_SUPER_STREAK_3),
+                gold = ActiveWeeklyQuest(QuestTemplate.GOLD_FULL_WEEK_STREAK_7),
+            ).toEntity(1L),
+        )
+
+        // 1) Manual Today task (counts as 1)
+        val t1 = (todayRepo.addTask(today, "Manual", TaskKind.NOISE) as AddTodayTaskResult.Added).task
+        todayRepo.toggleTaskCompletion(t1.id)
+
+        // 2) Direct ProjectTask NOT pushed to Today (counts as 1)
+        val project = projectRepo.createProject("Build", 0xFFFC7D5A)
+        val ptDirect = projectRepo.addProjectTask(project.id, "Direct Project Task", TaskKind.NOISE)
+        projectRepo.toggleProjectTaskCompletion(ptDirect.id)
+
+        // 3) Linked ProjectTask pushed to Today and completed (must count ONCE, not twice!)
+        val ptLinked = projectRepo.addProjectTask(project.id, "Linked Project Task", TaskKind.NOISE)
+        projectRepo.pushProjectTaskToToday(ptLinked.id)
+        projectRepo.toggleProjectTaskCompletion(ptLinked.id)
+
+        // 4) Direct Homework NOT pushed to Today (counts as 1)
+        val hwDirect = studyRepo.createHomework(null, "Physics", "Lab 1", today.plusDays(2))
+        studyRepo.toggleHomeworkCompletion(hwDirect.id)
+
+        // 5) Linked Homework pushed to Today and completed (must count ONCE, not twice!)
+        val hwLinked = studyRepo.createHomework(null, "Physics", "Lab 2", today.plusDays(3))
+        studyRepo.pushHomeworkToToday(hwLinked.id)
+        studyRepo.toggleHomeworkCompletion(hwLinked.id)
+
+        val overview = progressRepo.observeProgressOverview(today).first()
+        val taskCrusher = overview.achievements.first { it.category == AchievementCategory.TASK_CRUSHER }
+        assertThat(taskCrusher.currentValue).isEqualTo(5)
+    }
+
+    @Test
+    fun `CRUD edit mutations update TodayTask ProjectTask Book Chapters Homework and Exam cleanly`() = runTest {
+        // Today task rename + linked ProjectTask rename sync
+        val project = projectRepo.createProject("Roadmap", 0xFF5FA0FE)
+        val pt = projectRepo.addProjectTask(project.id, "Draft spec", TaskKind.SIGNAL)
+        val pushed = (projectRepo.pushProjectTaskToToday(pt.id) as AddTodayTaskResult.Added).task
+        todayRepo.updateTaskTitle(pushed.id, "Final spec")
+        assertThat(todayDao.getById(pushed.id)!!.title).isEqualTo("Final spec")
+        assertThat(projectDao.getTaskById(pt.id)!!.title).isEqualTo("Final spec")
+
+        projectRepo.updateProjectTask(pt.id, "Reviewed spec", TaskKind.NOISE)
+        assertThat(projectDao.getTaskById(pt.id)!!.title).isEqualTo("Reviewed spec")
+        assertThat(projectDao.getTaskById(pt.id)!!.kind).isEqualTo(TaskKind.NOISE.name)
+        assertThat(todayDao.getById(pushed.id)!!.title).isEqualTo("Reviewed spec")
+
+        // Book edit + Add/Delete Chapter
+        val book = studyRepo.createBookWithChapters("Calculus", 0xFF9178E6, 2)
+        val editedBook = studyRepo.updateBook(book.id, "Advanced Calculus", 0xFF75E3BE)!!
+        assertThat(editedBook.title).isEqualTo("Advanced Calculus")
+        assertThat(editedBook.colorHex).isEqualTo(0xFF75E3BE)
+
+        val addedCh = studyRepo.addChapterToBook(book.id, "Vector Fields")!!
+        assertThat(studyRepo.observeChapters(book.id).first()).hasSize(3)
+        studyRepo.deleteChapter(addedCh.id)
+        assertThat(studyRepo.observeChapters(book.id).first()).hasSize(2)
+
+        // Homework edit
+        val hw = studyRepo.createHomework(book.id, "Calc", "Set 1", today.plusDays(1))
+        val editedHw = studyRepo.updateHomework(hw.id, book.id, "Advanced Calc", "Set 1 Revised", today.plusDays(5))!!
+        assertThat(editedHw.title).isEqualTo("Set 1 Revised")
+        assertThat(editedHw.dueDate).isEqualTo(today.plusDays(5))
+
+        // Exam edit preserves existing progress on retained chapters
+        val chapters = studyRepo.observeChapters(book.id).first()
+        val exam = studyRepo.createExam(book.id, "Quiz 1", today.plusDays(4), listOf(chapters[0].id))
+        studyRepo.toggleExamStage(exam.id, chapters[0].id, ExamStage.READ)
+        val editedExam = studyRepo.updateExam(
+            examId = exam.id,
+            title = "Midterm 1",
+            examDate = today.plusDays(10),
+            chapterIds = listOf(chapters[0].id, chapters[1].id),
+        )!!
+        assertThat(editedExam.title).isEqualTo("Midterm 1")
+        assertThat(studyDao.observeProgressForExam(exam.id).first()).hasSize(2)
+        assertThat(studyDao.getExamChapterProgress(exam.id, chapters[0].id)!!.readDone).isTrue()
+        assertThat(studyDao.getExamChapterProgress(exam.id, chapters[1].id)!!.readDone).isFalse()
+    }
+
+    @Test
+    fun `LocalBackupManager exports and restores full offline workspace accurately`() = runTest {
+        val book = studyRepo.createBookWithChapters("Algorithms", 0xFF5FA0FE, 2)
+        val project = projectRepo.createProject("Launch", 0xFFFC7D5A)
+        projectRepo.addProjectTask(project.id, "Core task", TaskKind.SIGNAL)
+        val s1 = (todayRepo.addTask(today, "Ship v1.1", TaskKind.SIGNAL) as AddTodayTaskResult.Added).task
+        todayRepo.toggleTaskCompletion(s1.id)
+        studyRepo.logStudySession(StudyTargetType.BOOK, book.id, 30, StudyOutputTag.READING)
+
+        val exportedJson = backupManager.exportBackupJson()
+        val expectedXp = XpLedger.totalXp(xpDao.getAll().map { it.toDomain() })
+        assertThat(expectedXp).isGreaterThan(0)
+
+        // Wipe local tables completely and restore from JSON backup
+        todayDao.clear()
+        projectDao.clear()
+        studyDao.clear()
+        routineDao.clear()
+        xpDao.clear()
+        stateDao.clear()
+        outboxDao.clear()
+
+        val result = backupManager.importBackupJson(exportedJson, replaceExisting = true)
+        assertThat(result).isInstanceOf(LocalBackupImportResult.Restored::class.java)
+        assertThat(todayDao.getForDate(today.toString())).hasSize(1)
+        assertThat(projectDao.getActiveProjects()).hasSize(1)
+        assertThat(studyDao.getAllBooksIncludingDeleted()).hasSize(1)
+        assertThat(XpLedger.totalXp(xpDao.getAll().map { it.toDomain() })).isEqualTo(expectedXp)
+
+        // Corrupt JSON fails gracefully without crashing
+        val invalid = backupManager.importBackupJson("{not valid json")
+        assertThat(invalid).isInstanceOf(LocalBackupImportResult.InvalidBackup::class.java)
     }
 }

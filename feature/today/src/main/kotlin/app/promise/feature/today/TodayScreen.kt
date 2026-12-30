@@ -1,6 +1,7 @@
 package app.promise.feature.today
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -10,7 +11,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -22,10 +25,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,44 +38,68 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.promise.core.data.repository.RoutineWithTodayLog
+import app.promise.core.designsystem.component.PromiseBottomScrollFade
 import app.promise.core.designsystem.component.PromiseChip
 import app.promise.core.designsystem.component.PromiseCompletionRing
 import app.promise.core.designsystem.component.PromiseFeedbackPill
+import app.promise.core.designsystem.component.PromiseInfoRow
 import app.promise.core.designsystem.component.PromiseOutlinedCard
-import app.promise.core.designsystem.component.PromisePrimaryButton
 import app.promise.core.designsystem.component.PromiseProgressBar
 import app.promise.core.designsystem.component.PromisePromoCard
+import app.promise.core.designsystem.component.PromiseSectionHeader
 import app.promise.core.designsystem.component.PromiseText
+import app.promise.core.designsystem.component.PromiseToastHost
+import app.promise.core.designsystem.component.TactileLedgeBox
 import app.promise.core.designsystem.icon.MinimalIcon
 import app.promise.core.designsystem.icon.PromiseFlatBoltIcon
 import app.promise.core.designsystem.icon.PromiseMinimalIcon
 import app.promise.core.designsystem.icon.PromiseStickerIcon
 import app.promise.core.designsystem.icon.StickerIcon
+import app.promise.core.designsystem.sound.PromiseSoundCue
+import app.promise.core.designsystem.theme.PromiseLayout
+import app.promise.core.designsystem.theme.PromiseLedge
+import app.promise.core.designsystem.theme.PromiseShapes
 import app.promise.core.designsystem.theme.PromiseTheme
 import app.promise.core.domain.model.RoutineBucket
 import app.promise.core.domain.model.RoutineMode
 import app.promise.core.domain.model.TaskKind
 import app.promise.core.domain.model.TaskOrigin
 import app.promise.core.domain.model.TodayTask
-import app.promise.core.domain.xp.XpEconomy
 import kotlinx.coroutines.delay
 import java.text.NumberFormat
 import java.util.Locale
 
 @Composable
 fun TodayRoute(
-    onOpenRoutines: () -> Unit,
-    onOpenSettings: () -> Unit,
+    onOpenDrawer: () -> Unit,
+    onOpenRoutinesSheet: () -> Unit,
     onStartFocus: () -> Unit,
+    openAddTaskRequestId: Int = 0,
     modifier: Modifier = Modifier,
     viewModel: TodayViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(openAddTaskRequestId) {
+        if (openAddTaskRequestId > 0) {
+            viewModel.onIntent(TodayIntent.OpenQuickAddTask)
+        }
+    }
+
+    LifecycleResumeEffect(Unit) {
+        viewModel.onIntent(TodayIntent.RefreshRollover)
+        onPauseOrDispose {}
+    }
 
     // PRD v1.3 §5: Back button closes active modal first before tab/exit handling
     BackHandler(enabled = state.activeModal != TodayModal.None) {
@@ -89,8 +117,8 @@ fun TodayRoute(
     TodayScreen(
         state = state,
         onIntent = viewModel::onIntent,
-        onOpenRoutines = onOpenRoutines,
-        onOpenSettings = onOpenSettings,
+        onOpenDrawer = onOpenDrawer,
+        onOpenRoutinesSheet = onOpenRoutinesSheet,
         onStartFocus = onStartFocus,
         modifier = modifier,
     )
@@ -100,183 +128,175 @@ fun TodayRoute(
 fun TodayScreen(
     state: TodayUiState,
     onIntent: (TodayIntent) -> Unit,
-    onOpenRoutines: () -> Unit,
-    onOpenSettings: () -> Unit,
+    onOpenDrawer: () -> Unit,
+    onOpenRoutinesSheet: () -> Unit,
     onStartFocus: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = PromiseTheme.colors
-    val type = PromiseTheme.typography
+    val scrollState = rememberScrollState()
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Live Stat Header (3-layer die-cut stickers: Bolt, Flame, Snowflake)
+            // Top Bar: Left ≡ opens Push-Aside Underlay Drawer, Center live XP/Streak/Freeze stats, Right Focus Timer button
             TodayTopBar(
                 totalXp = state.totalXp,
                 displayedStreak = state.displayedMainStreak,
                 mainFreezes = state.mainFreezes,
-                onOpenRoutines = onOpenRoutines,
-                onOpenSettings = onOpenSettings,
+                onOpenDrawer = onOpenDrawer,
+                onStartFocus = onStartFocus,
             )
 
             if (state.isLoading) {
                 TodayLoadingSkeleton(modifier = Modifier.weight(1f))
             } else {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.TopCenter,
                 ) {
-                    // Living Flame Hero Card (Zero mascot)
-                    LivingFlameHeroCard(
-                        model = state.flameHero,
-                        activeBoosterLabel = state.activeBoosterLabel,
-                    )
-
-                    // Yesterday's Rollover Banner (appears after 04:00 AM only if unfinished tasks remain)
-                    AnimatedVisibility(
-                        visible = state.showYesterdayBanner,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut(),
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = PromiseLayout.maxContentWidth)
+                            .fillMaxSize()
+                            .verticalScroll(scrollState)
+                            .padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp),
                     ) {
-                        Column {
-                            Spacer(Modifier.height(14.dp))
-                            YesterdayRolloverBanner(
-                                count = state.yesterdayUnfinishedTasks.size,
-                                onClick = { onIntent(TodayIntent.OpenRolloverReview) },
+                        // Living Flame Hero Card (Zero mascot) — tappable to inspect live streak & super streak rules
+                        LivingFlameHeroCard(
+                            model = state.flameHero,
+                            activeBoosterLabel = state.activeBoosterLabel,
+                            onClick = { onIntent(TodayIntent.OpenFlameRules) },
+                        )
+
+                        // Yesterday's Rollover Banner (appears after 04:00 AM only if unfinished tasks remain)
+                        AnimatedVisibility(
+                            visible = state.showYesterdayBanner,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut(),
+                        ) {
+                            Column {
+                                Spacer(Modifier.height(14.dp))
+                                YesterdayRolloverBanner(
+                                    count = state.yesterdayUnfinishedTasks.size,
+                                    onClick = { onIntent(TodayIntent.OpenRolloverReview) },
+                                )
+                            }
+                        }
+
+                        // Routines Strip: smartly prioritizes current time-of-day incomplete routines first
+                        Spacer(Modifier.height(PromiseLayout.sectionGap))
+                        DailyRoutinesSection(
+                            routinesByBucket = state.routinesByBucket,
+                            activeBucket = state.activeRoutineBucket,
+                            onTapRoutine = { onIntent(TodayIntent.TapRoutine(it)) },
+                            onOpenRoutinesSheet = onOpenRoutinesSheet,
+                        )
+
+                        // Signal Tasks (Hard daily cap: 3/3 total slots)
+                        Spacer(Modifier.height(PromiseLayout.sectionGap))
+                        val signalCapFull = state.occupiedSignalSlots >= state.maxSignalSlots
+                        PromiseSectionHeader(
+                            title = "Signal",
+                            countLabel = if (signalCapFull) null else "${state.occupiedSignalSlots}/${state.maxSignalSlots}",
+                            actionLabel = if (signalCapFull) "3/3 · Full" else "+ Add",
+                            actionColor = if (signalCapFull) colors.streakOrange else colors.paper,
+                            onActionClick = { onIntent(TodayIntent.OpenAddTask(TaskKind.SIGNAL)) },
+                        )
+                        Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+
+                        if (state.signalTasks.isEmpty()) {
+                            EmptySignalCard(
+                                onAddSignal = { onIntent(TodayIntent.OpenAddTask(TaskKind.SIGNAL)) },
                             )
-                        }
-                    }
-
-                    // Daily Routines Strip (Morning / Day / Night)
-                    Spacer(Modifier.height(24.dp))
-                    DailyRoutinesSection(
-                        activeBucket = state.activeRoutineBucket,
-                        routinesByBucket = state.routinesByBucket,
-                        onSelectBucket = { onIntent(TodayIntent.SelectRoutineBucket(it)) },
-                        onTapRoutine = { onIntent(TodayIntent.TapRoutine(it)) },
-                        onOpenRoutines = onOpenRoutines,
-                    )
-
-                    // Signal Tasks (Hard daily cap: 3/3 total slots)
-                    Spacer(Modifier.height(26.dp))
-                    val signalCapFull = state.occupiedSignalSlots >= state.maxSignalSlots
-                    SectionRow(
-                        title = "Signal · ${state.occupiedSignalSlots} of ${state.maxSignalSlots}",
-                        trailing = if (signalCapFull) "Slots full" else "+ Add",
-                        trailingColor = if (signalCapFull) colors.streakOrange else colors.violet,
-                        onTrailingClick = { onIntent(TodayIntent.OpenAddTask(TaskKind.SIGNAL)) },
-                    )
-                    Spacer(Modifier.height(12.dp))
-
-                    if (state.signalTasks.isEmpty()) {
-                        EmptySignalCard(
-                            onAddSignal = { onIntent(TodayIntent.OpenAddTask(TaskKind.SIGNAL)) },
-                        )
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            state.signalTasks.forEach { task ->
-                                TodayTaskCard(
-                                    task = task,
-                                    onToggle = { onIntent(TodayIntent.ToggleTask(task.id)) },
-                                    onOpenActions = { onIntent(TodayIntent.OpenTaskActions(task)) },
-                                )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
+                                state.signalTasks.forEach { task ->
+                                    TodayTaskCard(
+                                        task = task,
+                                        onToggle = { onIntent(TodayIntent.ToggleTask(task.id)) },
+                                        onOpenActions = { onIntent(TodayIntent.OpenTaskActions(task)) },
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    // Noise Tasks (Unlimited maintenance / busywork)
-                    Spacer(Modifier.height(26.dp))
-                    SectionRow(
-                        title = "Noise",
-                        trailing = "+ Add",
-                        trailingColor = colors.textSecondary,
-                        onTrailingClick = { onIntent(TodayIntent.OpenAddTask(TaskKind.NOISE)) },
-                    )
-                    Spacer(Modifier.height(12.dp))
-
-                    if (state.noiseTasks.isEmpty()) {
-                        EmptyNoiseCard(
-                            onAddNoise = { onIntent(TodayIntent.OpenAddTask(TaskKind.NOISE)) },
+                        // Noise Tasks
+                        Spacer(Modifier.height(PromiseLayout.sectionGap))
+                        PromiseSectionHeader(
+                            title = "Noise",
+                            actionLabel = "+ Add",
+                            onActionClick = { onIntent(TodayIntent.OpenAddTask(TaskKind.NOISE)) },
                         )
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            state.noiseTasks.forEach { task ->
-                                TodayTaskCard(
-                                    task = task,
-                                    onToggle = { onIntent(TodayIntent.ToggleTask(task.id)) },
-                                    onOpenActions = { onIntent(TodayIntent.OpenTaskActions(task)) },
-                                )
+                        Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+
+                        if (state.noiseTasks.isEmpty()) {
+                            EmptyNoiseCard(
+                                onAddNoise = { onIntent(TodayIntent.OpenAddTask(TaskKind.NOISE)) },
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
+                                state.noiseTasks.forEach { task ->
+                                    TodayTaskCard(
+                                        task = task,
+                                        onToggle = { onIntent(TodayIntent.ToggleTask(task.id)) },
+                                        onOpenActions = { onIntent(TodayIntent.OpenTaskActions(task)) },
+                                    )
+                                }
                             }
                         }
+
+                        Spacer(Modifier.height(28.dp))
                     }
 
-                    if (state.signalTasks.isNotEmpty() || state.noiseTasks.isNotEmpty()) {
-                        Spacer(Modifier.height(14.dp))
-                        PromiseText(
-                            text = "Hold any task to switch Signal/Noise or delete",
-                            style = type.meta,
-                            color = colors.textTertiary,
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
-                    }
-
-                    Spacer(Modifier.height(18.dp))
+                    PromiseBottomScrollFade(
+                        visible = scrollState.canScrollForward,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
                 }
-            }
-
-            // Bottom Primary CTA floating cleanly on #090B18 (zero divider lines)
-            Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
-                PromisePrimaryButton(
-                    text = "Start Focus",
-                    onClick = onStartFocus,
-                    trailingIcon = { PromiseFlatBoltIcon(color = colors.xpBlue, size = 21.dp) },
-                )
             }
         }
 
         // Transient XP / Streak / Revocation Feedback Pill
-        AnimatedVisibility(
-            visible = state.toast != null,
-            enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(tween(150)),
-            exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(tween(150)),
+        PromiseToastHost(
+            toast = state.toast,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 78.dp),
-        ) {
-            state.toast?.let { toast ->
-                val accent = when (toast.tone) {
-                    TodayToastTone.XP_GAIN -> colors.xpBlue
-                    TodayToastTone.SUPER_STREAK -> colors.streakOrange
-                    TodayToastTone.RANK_UP -> colors.sun
-                    TodayToastTone.REVOKED -> colors.rose
-                    TodayToastTone.INFO -> colors.paper
-                }
-                PromiseFeedbackPill(
-                    text = toast.message,
-                    accentColor = accent,
-                    leadingIcon = when (toast.tone) {
-                        TodayToastTone.XP_GAIN, TodayToastTone.REVOKED -> {
-                            { PromiseFlatBoltIcon(color = accent, size = 18.dp) }
-                        }
-
-                        TodayToastTone.SUPER_STREAK -> {
-                            { PromiseStickerIcon(StickerIcon.Flame, colors.streakOrange, size = 20.dp) }
-                        }
-
-                        TodayToastTone.RANK_UP -> {
-                            { PromiseStickerIcon(StickerIcon.Crown, colors.sun, size = 20.dp) }
-                        }
-
-                        TodayToastTone.INFO -> null
-                    },
-                )
+                .padding(bottom = 18.dp),
+        ) { toast ->
+            val accent = when (toast.tone) {
+                TodayToastTone.XP_GAIN -> colors.xpBlue
+                TodayToastTone.SUPER_STREAK -> colors.streakOrange
+                TodayToastTone.RANK_UP -> colors.sun
+                TodayToastTone.REVOKED -> colors.rose
+                TodayToastTone.INFO -> colors.paper
             }
+            PromiseFeedbackPill(
+                text = toast.message,
+                accentColor = accent,
+                leadingIcon = when (toast.tone) {
+                    TodayToastTone.XP_GAIN, TodayToastTone.REVOKED -> {
+                        { PromiseFlatBoltIcon(color = accent, size = 18.dp) }
+                    }
+
+                    TodayToastTone.SUPER_STREAK -> {
+                        { PromiseStickerIcon(StickerIcon.Flame, colors.streakOrange, size = 22.dp) }
+                    }
+
+                    TodayToastTone.RANK_UP -> {
+                        { PromiseStickerIcon(StickerIcon.Crown, colors.sun, size = 22.dp) }
+                    }
+
+                    TodayToastTone.INFO -> null
+                },
+            )
         }
 
         // Tactile Night Modal Sheet Host
-        TodayModalHost(state = state, onIntent = onIntent)
+        TodayModalHost(
+            state = state,
+            onIntent = onIntent,
+            onStartFocus = onStartFocus,
+        )
     }
 }
 
@@ -285,8 +305,8 @@ private fun TodayTopBar(
     totalXp: Int,
     displayedStreak: Int,
     mainFreezes: Int,
-    onOpenRoutines: () -> Unit,
-    onOpenSettings: () -> Unit,
+    onOpenDrawer: () -> Unit,
+    onStartFocus: () -> Unit,
 ) {
     val colors = PromiseTheme.colors
     val xpFormatted = NumberFormat.getIntegerInstance(Locale.US).format(totalXp)
@@ -294,22 +314,23 @@ private fun TodayTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp)
-            .padding(horizontal = 12.dp),
+            .height(PromiseLayout.topBarHeight)
+            .padding(horizontal = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .size(44.dp)
-                .clickable(onClick = onOpenRoutines),
+                .size(PromiseLayout.minTouch)
+                .semantics { contentDescription = "Open menu" }
+                .clickable(role = Role.Button, onClick = onOpenDrawer),
             contentAlignment = Alignment.Center,
         ) {
             PromiseMinimalIcon(icon = MinimalIcon.Menu, size = 24.dp)
         }
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             StatCounter(value = xpFormatted, icon = StickerIcon.Bolt, color = colors.xpBlue)
@@ -319,11 +340,27 @@ private fun TodayTopBar(
 
         Box(
             modifier = Modifier
-                .size(44.dp)
-                .clickable(onClick = onOpenSettings),
+                .size(PromiseLayout.minTouch)
+                .semantics { contentDescription = "Start focus timer" }
+                .clickable(role = Role.Button, onClick = onStartFocus),
             contentAlignment = Alignment.Center,
         ) {
-            PromiseMinimalIcon(icon = MinimalIcon.Gear, size = 25.dp)
+            TactileLedgeBox(
+                fillColor = colors.slateRaised,
+                ledgeColor = colors.slateLedge,
+                cornerRadius = 999.dp,
+                ledgeHeight = PromiseLedge.compact,
+                onClick = onStartFocus,
+                contentAlignment = Alignment.Center,
+                contentPadding = PaddingValues(0.dp),
+                modifier = Modifier.size(38.dp),
+            ) {
+                PromiseMinimalIcon(
+                    icon = MinimalIcon.Timer,
+                    tint = colors.paper,
+                    size = 20.dp,
+                )
+            }
         }
     }
 }
@@ -334,11 +371,21 @@ private fun StatCounter(
     icon: StickerIcon,
     color: Color,
 ) {
+    val slidePx = with(LocalDensity.current) { 8.dp.roundToPx() }
     Row(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PromiseText(text = value, style = PromiseTheme.typography.stat, color = color)
+        AnimatedContent(
+            targetState = value,
+            transitionSpec = {
+                (slideInVertically(tween(180)) { slidePx } + fadeIn(tween(180))) togetherWith
+                    (slideOutVertically(tween(180)) { -slidePx } + fadeOut(tween(140)))
+            },
+            label = "stat_counter_roll",
+        ) { animatedValue ->
+            PromiseText(text = animatedValue, style = PromiseTheme.typography.stat, color = color)
+        }
         PromiseStickerIcon(icon = icon, accentColor = color, size = 23.dp)
     }
 }
@@ -347,6 +394,7 @@ private fun StatCounter(
 private fun LivingFlameHeroCard(
     model: FlameHeroModel,
     activeBoosterLabel: String?,
+    onClick: () -> Unit,
 ) {
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
@@ -361,22 +409,25 @@ private fun LivingFlameHeroCard(
         label = "flame_icon_color",
     )
 
-    PromisePromoCard(contentPadding = PaddingValues(20.dp)) {
-        Column {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        PromisePromoCard(
+            onClick = onClick,
+            contentPadding = PaddingValues(18.dp),
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 PromiseStickerIcon(
                     icon = StickerIcon.Flame,
                     accentColor = flameColor,
-                    size = 40.dp,
+                    size = 54.dp,
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         PromiseText(
                             text = model.headline,
@@ -384,44 +435,47 @@ private fun LivingFlameHeroCard(
                             color = colors.paper,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
+                            modifier = Modifier.weight(1f),
                         )
                         PromiseText(
                             text = model.trailingStat,
                             style = type.meta,
-                            color = if (model.isSuperStreak) colors.streakOrange else colors.textSecondary,
+                            color = if (model.isSuperStreak) colors.streakOrange else colors.paper,
+                            maxLines = 1,
                         )
                     }
-                    Spacer(Modifier.height(3.dp))
+                    Spacer(Modifier.height(10.dp))
+                    PromiseProgressBar(
+                        progress = model.progress,
+                        fillColor = progressColor,
+                        trackColor = colors.inkNight,
+                        height = 10.dp,
+                    )
+                    Spacer(Modifier.height(7.dp))
                     PromiseText(
                         text = model.subtitle,
-                        style = type.body,
+                        style = type.meta,
                         color = colors.textSecondary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (activeBoosterLabel != null) {
-                        Spacer(Modifier.height(4.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            PromiseFlatBoltIcon(color = colors.xpBlue, size = 14.dp)
-                            PromiseText(
-                                text = activeBoosterLabel,
-                                style = type.meta,
-                                color = colors.xpBlue,
-                            )
-                        }
-                    }
                 }
             }
-            Spacer(Modifier.height(14.dp))
-            PromiseProgressBar(
-                progress = model.progress,
-                fillColor = progressColor,
-                trackColor = colors.violetDeepTrack,
-            )
+        }
+
+        if (activeBoosterLabel != null) {
+            Row(
+                modifier = Modifier.padding(horizontal = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PromiseFlatBoltIcon(color = colors.sun, size = 16.dp)
+                PromiseText(
+                    text = activeBoosterLabel,
+                    style = type.meta,
+                    color = colors.sun,
+                )
+            }
         }
     }
 }
@@ -454,7 +508,7 @@ private fun YesterdayRolloverBanner(
                     maxLines = 1,
                 )
                 PromiseText(
-                    text = "$count ${if (count == 1) "task" else "tasks"} waiting to roll over",
+                    text = "$count ${if (count == 1) "task" else "tasks"}",
                     style = type.body,
                     color = colors.textSecondary,
                     maxLines = 1,
@@ -471,54 +525,34 @@ private fun YesterdayRolloverBanner(
 
 @Composable
 private fun DailyRoutinesSection(
-    activeBucket: RoutineBucket,
     routinesByBucket: Map<RoutineBucket, List<RoutineWithTodayLog>>,
-    onSelectBucket: (RoutineBucket) -> Unit,
+    activeBucket: RoutineBucket,
     onTapRoutine: (String) -> Unit,
-    onOpenRoutines: () -> Unit,
+    onOpenRoutinesSheet: () -> Unit,
 ) {
     val colors = PromiseTheme.colors
-    val bucketTitle = when (activeBucket) {
-        RoutineBucket.MORNING -> "Morning Routines"
-        RoutineBucket.DAY -> "Day Routines"
-        RoutineBucket.NIGHT -> "Night Routines"
-    }
-    val allBucketsNonEmpty = routinesByBucket.filterValues { it.isNotEmpty() }.keys
-    val visibleRoutines = routinesByBucket[activeBucket].orEmpty().ifEmpty {
-        RoutineBucket.entries.flatMap { routinesByBucket[it].orEmpty() }
-    }
+    val allRoutines = RoutineBucket.entries
+        .flatMap { routinesByBucket[it].orEmpty() }
+        .sortedWith(
+            compareBy<RoutineWithTodayLog>(
+                { it.isCompletedToday },
+                { it.routine.bucket != activeBucket },
+                { it.routine.bucket.ordinal },
+            ),
+        )
 
-    SectionRow(
-        title = if (routinesByBucket[activeBucket].orEmpty().isEmpty() && visibleRoutines.isNotEmpty()) {
-            "Daily Routines"
-        } else {
-            bucketTitle
-        },
-        trailing = "Manage",
-        onTrailingClick = onOpenRoutines,
+    PromiseSectionHeader(
+        title = "Routines",
+        actionLabel = "Manage",
+        onActionClick = onOpenRoutinesSheet,
     )
 
-    if (allBucketsNonEmpty.size > 1) {
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(horizontal = 4.dp)) {
-            RoutineBucket.entries.forEach { bucket ->
-                val isSelected = bucket == activeBucket
-                PromiseText(
-                    text = bucket.name.lowercase().replaceFirstChar { it.uppercase() },
-                    style = PromiseTheme.typography.meta,
-                    color = if (isSelected) colors.paper else colors.textTertiary,
-                    modifier = Modifier.clickable { onSelectBucket(bucket) },
-                )
-            }
-        }
-    }
+    Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
 
-    Spacer(Modifier.height(10.dp))
-
-    if (visibleRoutines.isEmpty()) {
+    if (allRoutines.isEmpty()) {
         PromiseChip(
-            label = "Create your first routine",
-            onClick = onOpenRoutines,
+            label = "Add routine",
+            onClick = onOpenRoutinesSheet,
             leadingIcon = {
                 PromiseMinimalIcon(icon = MinimalIcon.Plus, tint = colors.violet, size = 18.dp)
             },
@@ -528,7 +562,7 @@ private fun DailyRoutinesSection(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            visibleRoutines.forEach { item ->
+            allRoutines.forEach { item ->
                 val label = when (item.routine.mode) {
                     RoutineMode.COUNTER -> "${item.routine.title} ${item.log.currentCount}/${item.routine.targetCount}"
                     RoutineMode.CHECK -> item.routine.title
@@ -536,7 +570,7 @@ private fun DailyRoutinesSection(
                 val icon = when (item.routine.bucket) {
                     RoutineBucket.MORNING -> StickerIcon.Sun
                     RoutineBucket.DAY -> StickerIcon.Droplet
-                    RoutineBucket.NIGHT -> StickerIcon.Book
+                    RoutineBucket.NIGHT -> StickerIcon.Moon
                 }
                 val iconColor = when {
                     item.isCompletedToday -> colors.mint
@@ -545,10 +579,21 @@ private fun DailyRoutinesSection(
                     else -> colors.violet
                 }
                 PromiseChip(
-                    label = if (item.isCompletedToday) "$label ✓" else label,
+                    label = label,
                     onClick = { onTapRoutine(item.routine.id) },
                     leadingIcon = {
                         PromiseStickerIcon(icon = icon, accentColor = iconColor, size = 22.dp)
+                    },
+                    trailingIcon = if (item.isCompletedToday) {
+                        {
+                            PromiseMinimalIcon(
+                                icon = MinimalIcon.Check,
+                                tint = colors.mint,
+                                size = 16.dp,
+                            )
+                        }
+                    } else {
+                        null
                     },
                 )
             }
@@ -564,24 +609,21 @@ private fun TodayTaskCard(
 ) {
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
+    val soundEnabled = PromiseTheme.soundEffectsEnabled
+    val soundPlayer = PromiseTheme.soundPlayer
     val isSignal = task.kind == TaskKind.SIGNAL
-    val xp = when (task.origin) {
-        TaskOrigin.HOMEWORK -> XpEconomy.HOMEWORK_XP
-        TaskOrigin.EXAM_STAGE -> XpEconomy.EXAM_STAGE_XP
-        TaskOrigin.MANUAL, TaskOrigin.PROJECT -> XpEconomy.taskBaseXp(task.kind)
-    }
-    val originTag = when (task.origin) {
-        TaskOrigin.MANUAL -> if (isSignal) "Signal" else "Noise"
+    val subtitle = when (task.origin) {
+        TaskOrigin.MANUAL -> null
         TaskOrigin.PROJECT -> "Project"
         TaskOrigin.HOMEWORK -> "Homework"
-        TaskOrigin.EXAM_STAGE -> "Exam Stage"
+        TaskOrigin.EXAM_STAGE -> "Exam"
     }
 
-    // Strictly One Card, One Thought (DESIGN.md): [Leading Icon] + [Title + 1 calm subtitle] + [Right #9178E6 Ring]
+    // Card body tap opens edit/actions cleanly; dedicated 48dp right ring toggles completion immediately
     PromiseOutlinedCard(
-        onClick = onToggle,
+        onClick = onOpenActions,
         onLongClick = onOpenActions,
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -616,56 +658,93 @@ private fun TodayTaskCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                PromiseText(
-                    text = "$originTag · +$xp XP",
-                    style = type.body,
-                    color = if (task.isCompleted) colors.iconInactive else colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (subtitle != null) {
+                    PromiseText(
+                        text = subtitle,
+                        style = type.body,
+                        color = if (task.isCompleted) colors.textTertiary else colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
 
-            PromiseCompletionRing(checked = task.isCompleted)
+            Box(
+                modifier = Modifier
+                    .size(PromiseLayout.minTouch)
+                    .semantics {
+                        contentDescription = if (task.isCompleted) {
+                            "Mark ${task.title} incomplete"
+                        } else {
+                            "Complete ${task.title}"
+                        }
+                    }
+                    .clickable(role = Role.Checkbox) {
+                        if (!task.isCompleted && soundEnabled) {
+                            soundPlayer.play(PromiseSoundCue.TASK_COMPLETE)
+                        }
+                        onToggle()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                PromiseCompletionRing(checked = task.isCompleted)
+            }
         }
     }
 }
 
+/**
+ * Visualizes the hard 3-Signal daily cap cleanly without tutorial clutter.
+ */
 @Composable
 private fun EmptySignalCard(
     onAddSignal: () -> Unit,
 ) {
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
-    PromiseOutlinedCard(
-        onClick = onAddSignal,
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+    Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
+        PromiseOutlinedCard(
+            onClick = onAddSignal,
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+            modifier = Modifier.heightIn(min = 64.dp),
         ) {
-            PromiseStickerIcon(
-                icon = StickerIcon.Bolt,
-                accentColor = colors.streakOrange,
-                size = 30.dp,
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                PromiseText(
-                    text = "Set your first Signal",
-                    style = type.title,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                PromiseStickerIcon(
+                    icon = StickerIcon.Bolt,
+                    accentColor = colors.streakOrange,
+                    size = 28.dp,
                 )
                 PromiseText(
-                    text = "Up to 3 high-leverage tasks today (+${XpEconomy.SIGNAL_TASK_XP} XP)",
-                    style = type.body,
-                    color = colors.textSecondary,
+                    text = "Add Signal",
+                    style = type.title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                PromiseMinimalIcon(
+                    icon = MinimalIcon.Plus,
+                    tint = colors.violet,
+                    size = 22.dp,
                 )
             }
-            PromiseMinimalIcon(
-                icon = MinimalIcon.Plus,
-                tint = colors.violet,
-                size = 22.dp,
-            )
+        }
+
+        listOf(2, 3).forEach { slotNumber ->
+            PromiseInfoRow(
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                modifier = Modifier.heightIn(min = 58.dp),
+            ) {
+                PromiseText(
+                    text = "Slot $slotNumber",
+                    style = type.body,
+                    color = colors.textTertiary,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -690,18 +769,12 @@ private fun EmptyNoiseCard(
                 tint = colors.textSecondary,
                 size = 24.dp,
             )
-            Column(modifier = Modifier.weight(1f)) {
-                PromiseText(
-                    text = "No maintenance tasks",
-                    style = type.title,
-                    color = colors.textSecondary,
-                )
-                PromiseText(
-                    text = "Tap to log quick Noise tasks (+${XpEconomy.NOISE_TASK_XP} XP)",
-                    style = type.body,
-                    color = colors.textTertiary,
-                )
-            }
+            PromiseText(
+                text = "Add Noise",
+                style = type.title,
+                color = colors.textSecondary,
+                modifier = Modifier.weight(1f),
+            )
             PromiseMinimalIcon(
                 icon = MinimalIcon.Plus,
                 tint = colors.textSecondary,
@@ -712,55 +785,29 @@ private fun EmptyNoiseCard(
 }
 
 @Composable
-private fun SectionRow(
-    title: String,
-    trailing: String,
-    trailingColor: Color = PromiseTheme.colors.textSecondary,
-    onTrailingClick: (() -> Unit)? = null,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        PromiseText(
-            text = title,
-            style = PromiseTheme.typography.sectionLabel,
-            color = PromiseTheme.colors.textSecondary,
-        )
-        PromiseText(
-            text = trailing,
-            style = PromiseTheme.typography.meta,
-            color = trailingColor,
-            modifier = if (onTrailingClick != null) Modifier.clickable(onClick = onTrailingClick) else Modifier,
-        )
-    }
-}
-
-@Composable
 private fun TodayLoadingSkeleton(modifier: Modifier = Modifier) {
-    val slate = PromiseTheme.colors.slateRaised
+    val colors = PromiseTheme.colors
     Column(
-        modifier = modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = modifier.padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(112.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(slate.copy(alpha = 0.55f)),
+                .height(116.dp)
+                .clip(PromiseShapes.card)
+                .background(colors.inkNight)
+                .border(PromiseLedge.stroke, colors.slateRaised, PromiseShapes.card),
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         repeat(3) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(72.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(slate.copy(alpha = 0.35f)),
+                    .height(68.dp)
+                    .clip(PromiseShapes.card)
+                    .background(colors.inkNight)
+                    .border(PromiseLedge.stroke, colors.slateRaised, PromiseShapes.card),
             )
         }
     }

@@ -57,9 +57,15 @@ class WorkManagerSyncScheduler @Inject constructor(
         .setRequiredNetworkType(NetworkType.CONNECTED)
         .build()
 
+    private val periodicConstraints = Constraints.Builder()
+        .setRequiredNetworkType(NetworkType.CONNECTED)
+        .setRequiresBatteryNotLow(true)
+        .build()
+
     override fun requestImmediateSync() {
         val request = OneTimeWorkRequestBuilder<PromiseSyncWorker>()
             .setConstraints(connectedConstraints)
+            .setInitialDelay(IMMEDIATE_SYNC_DEBOUNCE_SECONDS, TimeUnit.SECONDS)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15L, TimeUnit.SECONDS)
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(
@@ -70,15 +76,20 @@ class WorkManagerSyncScheduler @Inject constructor(
     }
 
     override fun schedulePeriodicSync() {
-        val request = PeriodicWorkRequestBuilder<PromiseSyncWorker>(15L, TimeUnit.MINUTES)
-            .setConstraints(connectedConstraints)
+        val request = PeriodicWorkRequestBuilder<PromiseSyncWorker>(PERIODIC_SYNC_INTERVAL_HOURS, TimeUnit.HOURS)
+            .setConstraints(periodicConstraints)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30L, TimeUnit.SECONDS)
             .build()
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
             PromiseSyncWorker.PERIODIC_WORK_NAME,
-            ExistingPeriodicWorkPolicy.KEEP,
+            ExistingPeriodicWorkPolicy.UPDATE,
             request,
         )
+    }
+
+    companion object {
+        private const val IMMEDIATE_SYNC_DEBOUNCE_SECONDS = 10L
+        private const val PERIODIC_SYNC_INTERVAL_HOURS = 6L
     }
 
     override fun cancelAllSync() {

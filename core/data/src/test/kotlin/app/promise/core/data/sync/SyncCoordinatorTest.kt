@@ -10,11 +10,13 @@ import app.promise.core.data.fakes.FakeProjectDao
 import app.promise.core.data.fakes.FakeRoutineDao
 import app.promise.core.data.fakes.FakeStudyDao
 import app.promise.core.data.fakes.FakeSyncOutboxDao
+import app.promise.core.data.fakes.FakeTestModeClockController
 import app.promise.core.data.fakes.FakeTodayTaskDao
 import app.promise.core.data.fakes.FakeXpLedgerDao
 import app.promise.core.data.fakes.ImmediateTransactionRunner
 import app.promise.core.data.local.entity.ProjectEntity
 import app.promise.core.data.local.entity.TodayTaskEntity
+import app.promise.core.data.local.entity.UserPreferencesEntity
 import app.promise.core.data.local.entity.XpEventEntity
 import app.promise.core.data.local.mapper.PromiseJson
 import com.google.common.truth.Truth.assertThat
@@ -36,6 +38,7 @@ class SyncCoordinatorTest {
     private lateinit var xpDao: FakeXpLedgerDao
     private lateinit var stateDao: FakeGamificationStateDao
     private lateinit var outboxDao: FakeSyncOutboxDao
+    private lateinit var testModeClock: FakeTestModeClockController
     private lateinit var coordinator: SyncCoordinator
 
     private val signedInUser = AuthUser("uid_1", "me@promise.app", "Me", null)
@@ -52,6 +55,7 @@ class SyncCoordinatorTest {
         xpDao = FakeXpLedgerDao()
         stateDao = FakeGamificationStateDao()
         outboxDao = FakeSyncOutboxDao()
+        testModeClock = FakeTestModeClockController()
 
         coordinator = SyncCoordinator(
             authRepository = auth,
@@ -65,6 +69,7 @@ class SyncCoordinatorTest {
             xpLedgerDao = xpDao,
             gamificationStateDao = stateDao,
             syncOutboxDao = outboxDao,
+            testModeClockController = testModeClock,
         )
     }
 
@@ -77,6 +82,22 @@ class SyncCoordinatorTest {
         remote.available = false
         assertThat(coordinator.syncNow()).isEqualTo(SyncRunOutcome.SkippedLocalOnly)
         assertThat(coordinator.syncStatus.value).isEqualTo(SyncStatus.LocalOnly)
+    }
+
+    @Test
+    fun `syncNow hard-blocks Firestore sync while QA Test Mode is enabled`() = runTest {
+        auth.setState(AuthState.SignedIn(signedInUser))
+        testModeClock.setTestModeEnabled(true)
+
+        val task = TodayTaskEntity("t_qa", "2026-12-27", "QA Task", "SIGNAL", "MANUAL", null, false, null, updatedAtEpochMs = 1_000L)
+        outboxDao.enqueue(
+            SyncCoordinator.outboxUpsert(SyncCollections.TODAY_TASKS, task.id, PromiseJson.instance.encodeToString(task), 1_000L),
+        )
+
+        assertThat(coordinator.syncNow()).isEqualTo(SyncRunOutcome.SkippedLocalOnly)
+        assertThat(coordinator.syncStatus.value).isEqualTo(SyncStatus.LocalOnly)
+        assertThat(remote.store).isEmpty()
+        assertThat(outboxDao.getPendingCount()).isEqualTo(1)
     }
 
     @Test
@@ -126,6 +147,42 @@ class SyncCoordinatorTest {
 
         val mergedXp = xpDao.getAll()
         assertThat(mergedXp.map { it.id }).containsExactly("e_local", "e_remote").inOrder()
+    }
+
+    @Test
+    fun `incremental pull applies 5-minute clock-skew overlap so slightly older remote writes are never missed`() = runTest {
+        auth.setState(AuthState.SignedIn(signedInUser))
+        val lastSyncMs = 1_000_000L
+        stateDao.upsertPreferences(UserPreferencesEntity(lastSyncEpochMs = lastSyncMs))
+
+        // Another device had a clock 2 minutes behind -> its write timestamp is lastSyncMs - 120_000ms
+        val skewedWriteMs = lastSyncMs - 120_000L
+        val skewedTask = TodayTaskEntity(
+            id = "t_skew",
+            logicalDate = "2026-12-27",
+            title = "Clock Skew Task",
+            kind = "SIGNAL",
+            origin = "MANUAL",
+            sourceId = null,
+            isCompleted = false,
+            completedAtEpochMs = null,
+            updatedAtEpochMs = skewedWriteMs,
+        )
+        remote.pushDocuments(
+            "uid_1",
+            listOf(
+                RemoteSyncDocument(
+                    SyncCollections.TODAY_TASKS,
+                    skewedTask.id,
+                    PromiseJson.instance.encodeToString(skewedTask),
+                    skewedWriteMs,
+                ),
+            ),
+        )
+
+        val outcome = coordinator.syncNow() as SyncRunOutcome.Success
+        assertThat(outcome.pulledCount).isEqualTo(1)
+        assertThat(todayDao.getById("t_skew")?.title).isEqualTo("Clock Skew Task")
     }
 
     @Test

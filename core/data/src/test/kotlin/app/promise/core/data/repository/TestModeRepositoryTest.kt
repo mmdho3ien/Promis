@@ -108,6 +108,7 @@ class TestModeRepositoryTest {
             syncOutboxDao = outboxDao,
             sideEffects = sideEffects,
             syncScheduler = syncScheduler,
+            celebrationBus = celebrationBus,
         )
         val studyRepo = DefaultStudyRepository(
             dayClock = clock,
@@ -120,6 +121,7 @@ class TestModeRepositoryTest {
             todayRepository = todayRepo,
             sideEffects = sideEffects,
             syncScheduler = syncScheduler,
+            celebrationBus = celebrationBus,
         )
         val projectRepo = DefaultProjectRepository(
             dayClock = clock,
@@ -142,6 +144,7 @@ class TestModeRepositoryTest {
             syncOutboxDao = outboxDao,
             sideEffects = sideEffects,
             syncScheduler = syncScheduler,
+            celebrationBus = celebrationBus,
         )
         val resetter = object : LocalDatabaseResetter {
             override suspend fun clearAllLocalTables() {
@@ -233,6 +236,7 @@ class TestModeRepositoryTest {
     @Test
     fun `completeAllWeeklyQuests unlocks Weekly Chest and toggle2xBooster switches booster state`() = runTest {
         testModeRepo.completeAllWeeklyQuests()
+        assertThat(outboxDao.getPendingCount()).isEqualTo(0)
         var snap = testModeRepo.observeSnapshot().first()
         assertThat(snap.completedQuestsCount).isEqualTo(3)
         assertThat(snap.weeklyChestOpened).isFalse()
@@ -265,8 +269,9 @@ class TestModeRepositoryTest {
     }
 
     @Test
-    fun `seedFullDemoWorkspace populates every module and wipeAllLocalData resets cleanly`() = runTest {
+    fun `seedFullDemoWorkspace populates every module clears outbox and wipeAllLocalData resets cleanly`() = runTest {
         testModeRepo.seedFullDemoWorkspace()
+        assertThat(outboxDao.getPendingCount()).isEqualTo(0)
 
         val today = clock.logicalDateAt()
         val snap = testModeRepo.observeSnapshot().first()
@@ -280,7 +285,11 @@ class TestModeRepositoryTest {
         assertThat(projectDao.getActiveProjects()).hasSize(2)
         assertThat(celebrationBus.queue.value).isEmpty()
 
+        testModeRepo.setTestModeEnabled(false)
+        assertThat(outboxDao.getPendingCount()).isEqualTo(0)
+
         testModeRepo.wipeAllLocalData()
+        assertThat(outboxDao.getPendingCount()).isEqualTo(0)
         val afterWipe = testModeRepo.observeSnapshot().first()
         assertThat(afterWipe.totalXp).isEqualTo(0)
         assertThat(afterWipe.streakState.currentMainStreak).isEqualTo(0)

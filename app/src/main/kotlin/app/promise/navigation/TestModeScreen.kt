@@ -200,6 +200,11 @@ internal fun TestModeScreen(
                                     style = type.meta,
                                     color = if (offsetBadge == null) colors.textSecondary else colors.sun,
                                 )
+                                PromiseText(
+                                    text = "Cloud sync paused while Test Mode is active",
+                                    style = type.meta,
+                                    color = colors.mintSoft,
+                                )
                             }
                             if (snapshot.activeBooster != null) {
                                 Box(

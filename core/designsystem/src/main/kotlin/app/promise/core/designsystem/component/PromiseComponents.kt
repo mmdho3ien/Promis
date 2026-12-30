@@ -62,6 +62,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -78,7 +79,8 @@ import app.promise.core.designsystem.theme.solidBlockLedge
 import kotlinx.coroutines.delay
 
 /**
- * Pure Compose text wrapper (zero Material LocalContentColor dependencies).
+ * Pure Compose text wrapper (zero Material LocalContentColor dependencies) with automatic
+ * BiDi content direction so Persian/RTL user-authored strings render cleanly inside the LTR shell.
  */
 @Composable
 fun PromiseText(
@@ -89,10 +91,15 @@ fun PromiseText(
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
 ) {
+    val resolvedDirection = if (style.textDirection == TextDirection.Unspecified) {
+        TextDirection.Content
+    } else {
+        style.textDirection
+    }
     BasicText(
         text = text,
         modifier = modifier,
-        style = style.copy(color = color),
+        style = style.copy(color = color, textDirection = resolvedDirection),
         maxLines = maxLines,
         overflow = overflow,
     )
@@ -395,9 +402,9 @@ fun PromiseChip(
         cornerRadius = 999.dp,
         ledgeHeight = PromiseLedge.chip,
         onClick = onClick,
-        contentPadding = PaddingValues(start = 11.dp, end = 16.dp),
+        contentPadding = PaddingValues(start = 11.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
         contentAlignment = Alignment.Center,
-        modifier = modifier.height(40.dp),
+        modifier = modifier.heightIn(min = 40.dp),
     ) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -477,6 +484,7 @@ fun PromiseOptionPill(
 fun PromiseTopBar(
     title: String,
     modifier: Modifier = Modifier,
+    titleAlpha: Float = 1f,
     onBack: (() -> Unit)? = null,
     backContentDescription: String = "Back",
     leadingSlot: (@Composable BoxScope.() -> Unit)? = null,
@@ -510,15 +518,18 @@ fun PromiseTopBar(
             }
         }
 
-        PromiseText(
-            text = title,
-            style = type.title,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(horizontal = 56.dp),
-        )
+        if (titleAlpha > 0.005f) {
+            PromiseText(
+                text = title,
+                style = type.title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 56.dp)
+                    .graphicsLayer { alpha = titleAlpha },
+            )
+        }
 
         if (trailingSlot != null) {
             Box(
@@ -533,8 +544,9 @@ fun PromiseTopBar(
 }
 
 /**
- * Compact white tactile pill button (#F4F2FF fill + 3.5dp #DDDBE6 bottom ledge)
- * used opposite section headings (+ Add, Manage, Books, Exam, Reroll) inside a 48dp touch target.
+ * Calm tactile secondary pill button (#222430 Slate Raised fill + 3.5dp #161822 bottom ledge)
+ * used opposite section headings (+ Add, Manage, Books, Exam, Reroll) inside a 48dp touch target
+ * so section actions do not compete with the single Paper white bottom CTA.
  */
 @Composable
 fun PromiseCompactPrimaryButton(
@@ -542,9 +554,9 @@ fun PromiseCompactPrimaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    fillColor: Color = PromiseTheme.colors.paper,
-    ledgeColor: Color = PromiseTheme.colors.paperLedge,
-    contentColor: Color = PromiseTheme.colors.inkNight,
+    fillColor: Color = PromiseTheme.colors.slateRaised,
+    ledgeColor: Color = PromiseTheme.colors.slateLedge,
+    contentColor: Color = PromiseTheme.colors.paper,
     leadingIcon: (@Composable () -> Unit)? = null,
 ) {
     val colors = PromiseTheme.colors
@@ -589,7 +601,7 @@ fun PromiseCompactPrimaryButton(
 
 /**
  * Standard section header (Bricolage Bold 21sp Paper) with optional quiet count
- * and white tactile pill action button.
+ * and calm Slate Raised tactile pill action button.
  */
 @Composable
 fun PromiseSectionHeader(
@@ -640,21 +652,20 @@ fun PromiseSectionHeader(
                 val useCustomAccent = actionColor != colors.paper &&
                     actionColor != colors.violet &&
                     actionColor != colors.textSecondary
-                val btnFill = if (useCustomAccent) actionColor else colors.paper
-                val btnLedge = if (useCustomAccent) actionColor.solidBlockLedge() else colors.paperLedge
+                val btnContent = if (useCustomAccent) actionColor else colors.paper
                 val cleanLabel = actionLabel.removePrefix("+ ").removePrefix("+")
                 val resolvedIcon = actionIcon ?: if (actionLabel.startsWith("+")) MinimalIcon.Plus else null
                 PromiseCompactPrimaryButton(
                     text = cleanLabel,
                     onClick = onActionClick,
-                    fillColor = btnFill,
-                    ledgeColor = btnLedge,
-                    contentColor = colors.inkNight,
+                    fillColor = colors.slateRaised,
+                    ledgeColor = colors.slateLedge,
+                    contentColor = btnContent,
                     leadingIcon = resolvedIcon?.let { icon ->
                         {
                             PromiseMinimalIcon(
                                 icon = icon,
-                                tint = colors.inkNight,
+                                tint = btnContent,
                                 size = 14.dp,
                             )
                         }

@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.promise.core.designsystem.component.PromiseCompletionRing
 import app.promise.core.designsystem.component.PromiseDestructiveButton
+import app.promise.core.designsystem.component.PromiseInfoRow
 import app.promise.core.designsystem.component.PromiseOutlinedCard
 import app.promise.core.designsystem.component.PromisePrimaryButton
 import app.promise.core.designsystem.component.PromiseSecondaryButton
@@ -41,12 +42,15 @@ import app.promise.core.designsystem.icon.StickerIcon
 import app.promise.core.designsystem.theme.PromiseTheme
 import app.promise.core.domain.model.TaskKind
 import app.promise.core.domain.model.TodayTask
+import app.promise.core.domain.streak.StreakEngine
 import app.promise.core.domain.xp.XpEconomy
+import kotlinx.coroutines.delay
 
 @Composable
 internal fun TodayModalHost(
     state: TodayUiState,
     onIntent: (TodayIntent) -> Unit,
+    onStartFocus: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val modal = state.activeModal
@@ -63,6 +67,15 @@ internal fun TodayModalHost(
     ) {
         when (val active = shown) {
             TodayModal.None -> Unit
+            TodayModal.FlameRules -> FlameRulesSheetContent(
+                state = state,
+                onClose = { onIntent(TodayIntent.DismissModal) },
+                onStartFocus = {
+                    onIntent(TodayIntent.DismissModal)
+                    onStartFocus()
+                },
+            )
+
             is TodayModal.AddTask -> AddTaskSheetContent(
                 modal = active,
                 occupiedSignalSlots = state.occupiedSignalSlots,
@@ -77,7 +90,7 @@ internal fun TodayModalHost(
             )
 
             is TodayModal.TaskActions -> TaskActionsSheetContent(
-                task = active.task,
+                modal = active,
                 onIntent = onIntent,
             )
 
@@ -87,6 +100,124 @@ internal fun TodayModalHost(
                 onIntent = onIntent,
             )
         }
+    }
+}
+
+@Composable
+private fun FlameRulesSheetContent(
+    state: TodayUiState,
+    onClose: () -> Unit,
+    onStartFocus: () -> Unit,
+) {
+    val colors = PromiseTheme.colors
+    val type = PromiseTheme.typography
+    val hero = state.flameHero
+    val superSignalsMet = hero.totalSignals >= StreakEngine.SUPER_STREAK_MIN_SIGNALS &&
+        hero.completedSignals >= hero.totalSignals
+    val superStudyMet = state.loggedStudyMinutes >= StreakEngine.SUPER_STREAK_MIN_STUDY_MINUTES
+
+    PromiseSheetHeader(
+        title = "Daily Flame Rules",
+        onClose = onClose,
+        leadingIcon = {
+            PromiseStickerIcon(
+                icon = StickerIcon.Flame,
+                accentColor = if (hero.isStreakLit) colors.streakOrange else colors.violetIcon,
+                size = 30.dp,
+            )
+        },
+    )
+    PromiseText(
+        text = "Your logical day resets at 04:00 AM. Maintain your flame daily or unlock Super Streak for +50% XP.",
+        style = type.body,
+        color = colors.textSecondary,
+    )
+
+    Spacer(Modifier.height(14.dp))
+
+    PromiseInfoRow(contentPadding = PaddingValues(16.dp)) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PromiseText(
+                text = "Normal Streak",
+                style = type.title,
+                color = colors.paper,
+            )
+            FlameRuleCheckRow(
+                label = "1 Signal or 50% of today's tasks",
+                done = hero.meetsStreakTaskCondition,
+            )
+            FlameRuleCheckRow(
+                label = "30m logged focus study (${state.loggedStudyMinutes}/30m)",
+                done = hero.meetsStreakStudyCondition,
+            )
+        }
+    }
+
+    Spacer(Modifier.height(10.dp))
+
+    PromiseInfoRow(contentPadding = PaddingValues(16.dp)) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PromiseText(
+                text = "Super Streak · +50% Daily XP",
+                style = type.title,
+                color = colors.streakOrange,
+            )
+            FlameRuleCheckRow(
+                label = "100% of Signals (min 2) · ${hero.completedSignals}/${maxOf(hero.totalSignals, 2)}",
+                done = superSignalsMet,
+            )
+            FlameRuleCheckRow(
+                label = "90m logged focus study (${state.loggedStudyMinutes}/90m)",
+                done = superStudyMet,
+            )
+        }
+    }
+
+    Spacer(Modifier.height(10.dp))
+
+    PromiseText(
+        text = "Freezes: ${state.mainFreezes}/3 held · 7 freeze-free streak days earn +1 Freeze (Super Streak earns +2).",
+        style = type.meta,
+        color = colors.textSecondary,
+    )
+
+    Spacer(Modifier.height(18.dp))
+
+    PromisePrimaryButton(
+        text = "Start Focus Session",
+        onClick = onStartFocus,
+    )
+}
+
+@Composable
+private fun FlameRuleCheckRow(
+    label: String,
+    done: Boolean,
+) {
+    val colors = PromiseTheme.colors
+    val type = PromiseTheme.typography
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        PromiseMinimalIcon(
+            icon = MinimalIcon.Check,
+            tint = if (done) colors.mint else colors.textTertiary,
+            size = 18.dp,
+        )
+        PromiseText(
+            text = label,
+            style = type.body,
+            color = if (done) colors.paper else colors.textSecondary,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 
@@ -183,6 +314,14 @@ private fun ColumnScope.SignalSlotsFullSheetContent(
 ) {
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
+    var armedCompletedSignalId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(armedCompletedSignalId) {
+        if (armedCompletedSignalId != null) {
+            delay(4_000L)
+            armedCompletedSignalId = null
+        }
+    }
 
     PromiseSheetHeader(
         title = "Signal slots full (3/3)",
@@ -213,6 +352,7 @@ private fun ColumnScope.SignalSlotsFullSheetContent(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         existingSignals.forEach { signal ->
+            val isArmed = armedCompletedSignalId == signal.id
             PromiseOutlinedCard(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             ) {
@@ -242,13 +382,18 @@ private fun ColumnScope.SignalSlotsFullSheetContent(
                         )
                     }
                     PromiseSecondaryButton(
-                        text = if (modal.pendingTitle.isNotBlank() || modal.pendingConvertTaskId != null) {
-                            "Replace"
-                        } else {
-                            "Delete"
+                        text = when {
+                            isArmed -> "Confirm"
+                            modal.pendingTitle.isNotBlank() || modal.pendingConvertTaskId != null -> "Replace"
+                            else -> "Delete"
                         },
                         onClick = {
-                            onIntent(TodayIntent.DeleteSignalAndReplace(signal.id, modal.pendingTitle))
+                            if (signal.isCompleted && !isArmed) {
+                                armedCompletedSignalId = signal.id
+                            } else {
+                                armedCompletedSignalId = null
+                                onIntent(TodayIntent.DeleteSignalAndReplace(signal.id, modal.pendingTitle))
+                            }
                         },
                     )
                 }
@@ -273,16 +418,26 @@ private fun ColumnScope.SignalSlotsFullSheetContent(
 
 @Composable
 private fun TaskActionsSheetContent(
-    task: TodayTask,
+    modal: TodayModal.TaskActions,
     onIntent: (TodayIntent) -> Unit,
 ) {
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
+    val task = modal.task
     val isSignal = task.kind == TaskKind.SIGNAL
     val oppositeKind = if (isSignal) TaskKind.NOISE else TaskKind.SIGNAL
+    val titleChanged = modal.draftTitle.trim() != task.title
+    var confirmDeleteArmed by remember(task.id) { mutableStateOf(false) }
+
+    LaunchedEffect(confirmDeleteArmed) {
+        if (confirmDeleteArmed) {
+            delay(4_000L)
+            confirmDeleteArmed = false
+        }
+    }
 
     PromiseSheetHeader(
-        title = task.title,
+        title = "Task Details",
         onClose = { onIntent(TodayIntent.DismissModal) },
     )
     PromiseText(
@@ -297,7 +452,30 @@ private fun TaskActionsSheetContent(
         color = colors.textSecondary,
     )
 
-    Spacer(Modifier.height(16.dp))
+    Spacer(Modifier.height(12.dp))
+
+    PromiseTextField(
+        value = modal.draftTitle,
+        onValueChange = { onIntent(TodayIntent.UpdateEditTaskTitle(it)) },
+        placeholder = "Task title",
+        isError = modal.validationError != null,
+        onImeAction = { onIntent(TodayIntent.SaveEditTaskTitle) },
+    )
+
+    if (modal.validationError != null) {
+        Spacer(Modifier.height(6.dp))
+        PromiseText(text = modal.validationError, style = type.meta, color = colors.rose)
+    }
+
+    if (titleChanged) {
+        Spacer(Modifier.height(10.dp))
+        PromisePrimaryButton(
+            text = "Save Title",
+            onClick = { onIntent(TodayIntent.SaveEditTaskTitle) },
+        )
+    }
+
+    Spacer(Modifier.height(14.dp))
 
     PromiseOutlinedCard(
         onClick = { onIntent(TodayIntent.ToggleTask(task.id)) },
@@ -340,8 +518,15 @@ private fun TaskActionsSheetContent(
     Spacer(Modifier.height(18.dp))
 
     PromiseDestructiveButton(
-        text = "Delete task",
-        onClick = { onIntent(TodayIntent.DeleteTask(task.id)) },
+        text = if (confirmDeleteArmed) "Tap again to delete" else "Delete task",
+        onClick = {
+            if (task.isCompleted && !confirmDeleteArmed) {
+                confirmDeleteArmed = true
+            } else {
+                confirmDeleteArmed = false
+                onIntent(TodayIntent.DeleteTask(task.id))
+            }
+        },
     )
 
     if (task.isCompleted) {

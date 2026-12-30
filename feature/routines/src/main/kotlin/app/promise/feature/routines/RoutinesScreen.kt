@@ -186,7 +186,7 @@ private fun ColumnScope.RoutinesListSheetContent(
 
         PromiseBottomScrollFade(
             visible = scrollState.canScrollForward,
-            fadeColor = colors.drawerPanel,
+            fadeColor = colors.inkNight,
             height = 32.dp,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
@@ -302,12 +302,12 @@ private fun RoutineSheetRowCard(
             onTap()
         },
         onLongClick = onOpenActions,
-        contentPadding = PaddingValues(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             PromiseStickerIcon(
                 icon = sticker,
@@ -333,7 +333,7 @@ private fun RoutineSheetRowCard(
 
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(PromiseLayout.minTouch)
                     .semantics { contentDescription = "Edit ${routine.title}" }
                     .clickable(role = Role.Button, onClick = onOpenActions),
                 contentAlignment = Alignment.Center,

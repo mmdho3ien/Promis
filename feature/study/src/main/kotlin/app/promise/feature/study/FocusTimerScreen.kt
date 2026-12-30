@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +64,7 @@ import app.promise.core.designsystem.icon.PromiseFlatBoltIcon
 import app.promise.core.designsystem.icon.PromiseMinimalIcon
 import app.promise.core.designsystem.icon.PromiseStickerIcon
 import app.promise.core.designsystem.icon.StickerIcon
+import app.promise.core.designsystem.sound.PromiseSoundCue
 import app.promise.core.designsystem.theme.PromiseLayout
 import app.promise.core.designsystem.theme.PromiseLedge
 import app.promise.core.designsystem.theme.PromiseTheme
@@ -85,9 +87,21 @@ internal fun FocusTimerScreen(
 ) {
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
+    val soundEnabled = PromiseTheme.soundEffectsEnabled
+    val soundPlayer = PromiseTheme.soundPlayer
     val context = LocalContext.current
     val timer = state.timerState
     val now = state.nowElapsedMs
+
+    var prevPhase by remember { mutableStateOf(timer.phase) }
+    LaunchedEffect(timer.phase, timer.isBreakCompleted) {
+        val completedFocus = prevPhase == FocusTimerPhase.RUNNING && timer.phase == FocusTimerPhase.AWAITING_LOG
+        val completedBreak = prevPhase == FocusTimerPhase.BREAK_RUNNING && timer.isBreakCompleted
+        if ((completedFocus || completedBreak) && soundEnabled) {
+            soundPlayer.play(PromiseSoundCue.TIMER_COMPLETE)
+        }
+        prevPhase = timer.phase
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),

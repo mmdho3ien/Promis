@@ -4,6 +4,8 @@ import app.promise.core.data.auth.AuthRepository
 import app.promise.core.data.auth.AuthResult
 import app.promise.core.data.auth.AuthState
 import app.promise.core.data.auth.AuthUser
+import app.promise.core.data.local.LocalAppSettings
+import app.promise.core.data.local.LocalAppSettingsStore
 import app.promise.core.data.local.TransactionRunner
 import app.promise.core.data.local.dao.GamificationStateDao
 import app.promise.core.data.local.dao.ProjectDao
@@ -31,6 +33,7 @@ import app.promise.core.data.local.entity.XpEventEntity
 import app.promise.core.data.sync.CloudSyncRemoteDataSource
 import app.promise.core.data.sync.RemoteSyncDocument
 import app.promise.core.data.sync.SyncScheduler
+import app.promise.core.data.time.TestModeClockController
 import app.promise.core.domain.time.DayClock
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +49,63 @@ class FakeDayClock(
 ) : DayClock {
     override fun nowInstant(): Instant = currentInstant
     override fun zoneId(): ZoneId = zone
+}
+
+class FakeTestModeClockController(initialEnabled: Boolean = false) : TestModeClockController {
+    private val _testModeEnabled = MutableStateFlow(initialEnabled)
+    override val testModeEnabled: StateFlow<Boolean> = _testModeEnabled.asStateFlow()
+
+    private val _dayOffsetDays = MutableStateFlow(0)
+    override val dayOffsetDays: StateFlow<Int> = _dayOffsetDays.asStateFlow()
+
+    override fun setTestModeEnabled(enabled: Boolean) {
+        _testModeEnabled.value = enabled
+        if (!enabled) _dayOffsetDays.value = 0
+    }
+
+    override fun shiftDays(deltaDays: Int) {
+        _dayOffsetDays.value += deltaDays
+    }
+
+    override fun resetOffset() {
+        _dayOffsetDays.value = 0
+    }
+}
+
+class FakeLocalAppSettingsStore(initial: LocalAppSettings = LocalAppSettings()) : LocalAppSettingsStore {
+    private val _settings = MutableStateFlow(initial)
+    override val settings: StateFlow<LocalAppSettings> = _settings.asStateFlow()
+
+    override fun setLastSignedInUid(uid: String?) {
+        _settings.value = _settings.value.copy(lastSignedInUid = uid)
+    }
+
+    override fun setLocalDisplayName(name: String) {
+        _settings.value = _settings.value.copy(localDisplayName = name.trim())
+    }
+
+    override fun setPomodoroPresets(workMinutes: Int, breakMinutes: Int) {
+        _settings.value = _settings.value.copy(
+            pomodoroWorkMinutes = workMinutes.coerceIn(5, 180),
+            pomodoroBreakMinutes = breakMinutes.coerceIn(1, 60),
+        )
+    }
+
+    override fun setActiveTimerSnapshotJson(snapshotJson: String?) {
+        _settings.value = _settings.value.copy(activeTimerSnapshotJson = snapshotJson)
+    }
+
+    override fun setFlameReminder(enabled: Boolean, hour: Int, minute: Int) {
+        _settings.value = _settings.value.copy(
+            flameReminderEnabled = enabled,
+            flameReminderHour = hour.coerceIn(0, 23),
+            flameReminderMinute = minute.coerceIn(0, 59),
+        )
+    }
+
+    override fun setQaLabUnlocked(unlocked: Boolean) {
+        _settings.value = _settings.value.copy(qaLabUnlocked = unlocked)
+    }
 }
 
 class ImmediateTransactionRunner : TransactionRunner {
@@ -83,6 +143,7 @@ class FakeCloudSyncRemoteDataSource(var available: Boolean = true) : CloudSyncRe
     val store = LinkedHashMap<String, MutableMap<String, RemoteSyncDocument>>() // "$uid/$collection" -> (docId -> doc)
     var failNextPushWith: Throwable? = null
     var pushCallCount: Int = 0
+    var lastPullSinceByCollection = LinkedHashMap<String, Long>()
 
     override fun isAvailable(): Boolean = available
 
@@ -103,6 +164,7 @@ class FakeCloudSyncRemoteDataSource(var available: Boolean = true) : CloudSyncRe
         collectionName: String,
         sinceEpochMs: Long,
     ): List<RemoteSyncDocument> {
+        lastPullSinceByCollection[collectionName] = sinceEpochMs
         val bucket = store["$userId/$collectionName"] ?: return emptyList()
         return bucket.values.filter { sinceEpochMs == 0L || it.updatedAtEpochMs > sinceEpochMs }
     }
@@ -116,6 +178,11 @@ class FakeTodayTaskDao : TodayTaskDao {
 
     override suspend fun getForDate(logicalDate: String): List<TodayTaskEntity> =
         items.value.values.filter { it.logicalDate == logicalDate && !it.isDeleted }
+
+    override fun observeInDateRange(fromDate: String, toDateExclusive: String): Flow<List<TodayTaskEntity>> =
+        items.map { map ->
+            map.values.filter { !it.isDeleted && it.logicalDate >= fromDate && it.logicalDate < toDateExclusive }
+        }
 
     override suspend fun getInDateRange(fromDate: String, toDateExclusive: String): List<TodayTaskEntity> =
         items.value.values.filter { !it.isDeleted && it.logicalDate >= fromDate && it.logicalDate < toDateExclusive }
@@ -163,6 +230,9 @@ class FakeProjectDao : ProjectDao {
     override suspend fun getTasksForProject(projectId: String): List<ProjectTaskEntity> =
         tasks.value.values.filter { it.projectId == projectId && !it.isDeleted }
 
+    override suspend fun getAllCompletedTasks(): List<ProjectTaskEntity> =
+        tasks.value.values.filter { !it.isDeleted && it.isCompleted }
+
     override suspend fun getTaskById(taskId: String): ProjectTaskEntity? = tasks.value[taskId]
     override suspend fun getAllTasksIncludingDeleted(): List<ProjectTaskEntity> = tasks.value.values.toList()
     override suspend fun upsertTask(task: ProjectTaskEntity) { tasks.value = tasks.value + (task.id to task) }
@@ -203,6 +273,8 @@ class FakeStudyDao : StudyDao {
     override suspend fun upsertChapters(chapters: List<ChapterEntity>) { this.chapters.value = this.chapters.value + chapters.associateBy { it.id } }
 
     override fun observeHomeworks(): Flow<List<HomeworkEntity>> = homeworks.map { m -> m.values.filter { !it.isDeleted } }
+    override suspend fun getAllCompletedHomeworks(): List<HomeworkEntity> =
+        homeworks.value.values.filter { !it.isDeleted && it.isCompleted }
     override suspend fun getHomeworkById(homeworkId: String): HomeworkEntity? = homeworks.value[homeworkId]
     override suspend fun getAllHomeworksIncludingDeleted(): List<HomeworkEntity> = homeworks.value.values.toList()
     override suspend fun upsertHomework(homework: HomeworkEntity) { homeworks.value = homeworks.value + (homework.id to homework) }
@@ -233,6 +305,11 @@ class FakeStudyDao : StudyDao {
 
     override fun observeSessionsForDate(logicalDate: String): Flow<List<StudySessionEntity>> =
         sessions.map { m -> m.values.filter { it.logicalDate == logicalDate && !it.isDeleted } }
+    override fun observeSessionsInDateRange(fromDate: String, toDateExclusive: String): Flow<List<StudySessionEntity>> =
+        sessions.map { m ->
+            m.values.filter { !it.isDeleted && it.logicalDate >= fromDate && it.logicalDate < toDateExclusive }
+                .sortedByDescending { it.completedAtEpochMs }
+        }
     override suspend fun getSessionsForDate(logicalDate: String): List<StudySessionEntity> =
         sessions.value.values.filter { it.logicalDate == logicalDate && !it.isDeleted }
     override suspend fun getSessionsInDateRange(fromDate: String, toDateExclusive: String): List<StudySessionEntity> =
@@ -291,9 +368,15 @@ class FakeRoutineDao : RoutineDao {
 class FakeXpLedgerDao : XpLedgerDao {
     private val events = MutableStateFlow<Map<String, XpEventEntity>>(emptyMap())
 
+    override fun observeTotalXp(): Flow<Int> =
+        events.map { m -> m.values.sumOf { it.deltaXp } }
     override fun observeAll(): Flow<List<XpEventEntity>> =
         events.map { m -> m.values.sortedBy { it.timestampEpochMs } }
     override suspend fun getAll(): List<XpEventEntity> = events.value.values.sortedBy { it.timestampEpochMs }
+    override suspend fun getInDateRange(fromDate: String, toDateExclusive: String): List<XpEventEntity> =
+        events.value.values
+            .filter { it.logicalDate >= fromDate && it.logicalDate < toDateExclusive }
+            .sortedBy { it.timestampEpochMs }
     override suspend fun getForDate(logicalDate: String): List<XpEventEntity> =
         events.value.values.filter { it.logicalDate == logicalDate }.sortedBy { it.timestampEpochMs }
     override suspend fun getForReference(referenceId: String): List<XpEventEntity> =
@@ -358,6 +441,7 @@ class FakeSyncOutboxDao : SyncOutboxDao {
         }
         items.value = updated
     }
+    override suspend fun clearAll() { items.value = emptyMap() }
 
     fun clear() { items.value = emptyMap() }
 }

@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -69,6 +70,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.promise.core.designsystem.icon.MinimalIcon
@@ -239,6 +241,7 @@ private fun PromiseSheetModalSurface(
         ) {
             Column(
                 modifier = Modifier
+                    .widthIn(max = PromiseLayout.maxContentWidth)
                     .fillMaxWidth()
                     .graphicsLayer { translationY = dragOffsetY.value }
                     .heightIn(max = maxSheetHeight)
@@ -426,7 +429,10 @@ fun PromiseTextField(
         value = value,
         onValueChange = onValueChange,
         singleLine = singleLine,
-        textStyle = type.title.copy(color = colors.paper),
+        textStyle = type.title.copy(
+            color = colors.paper,
+            textDirection = TextDirection.Content,
+        ),
         cursorBrush = SolidColor(if (isError) colors.rose else colors.violet),
         keyboardOptions = KeyboardOptions(
             capitalization = KeyboardCapitalization.Sentences,

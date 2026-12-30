@@ -122,6 +122,10 @@ class TodayViewModel @Inject constructor(
             TodayIntent.RefreshRollover -> refreshRollover()
             is TodayIntent.ToggleTask -> toggleTask(intent.taskId)
             is TodayIntent.OpenAddTask -> openAddTask(intent.initialKind)
+            TodayIntent.OpenQuickAddTask -> openQuickAddTask()
+            TodayIntent.OpenFlameRules -> {
+                interactionState.update { it.copy(activeModal = TodayModal.FlameRules) }
+            }
             is TodayIntent.UpdateDraftTitle -> updateDraftTitle(intent.value)
             is TodayIntent.SelectDraftKind -> selectDraftKind(intent.kind)
             TodayIntent.SubmitNewTask -> submitNewTask()
@@ -130,6 +134,8 @@ class TodayViewModel @Inject constructor(
             is TodayIntent.OpenTaskActions -> {
                 interactionState.update { it.copy(activeModal = TodayModal.TaskActions(intent.task)) }
             }
+            is TodayIntent.UpdateEditTaskTitle -> updateEditTaskTitle(intent.value)
+            TodayIntent.SaveEditTaskTitle -> saveEditTaskTitle()
             is TodayIntent.DeleteTask -> deleteTask(intent.taskId)
             is TodayIntent.ConvertTaskKind -> convertTaskKind(intent.taskId, intent.targetKind)
             is TodayIntent.TapRoutine -> tapRoutine(intent.routineId)
@@ -185,9 +191,25 @@ class TodayViewModel @Inject constructor(
                     )
                 }
             }
-            if (rollover.totalMainFreezesConsumed > 0) {
-                emitToast(
+            val lastOutcome = rollover.processedDays.lastOrNull()?.mainOutcome
+            when {
+                rollover.totalMainFreezesEarned > 0 -> emitToast(
+                    message = "Earned +${rollover.totalMainFreezesEarned} Main Freeze (${rollover.updatedStreakState.mainFreezeWallet}/3)",
+                    tone = TodayToastTone.SUPER_STREAK,
+                )
+
+                rollover.totalMainFreezesConsumed > 0 -> emitToast(
                     message = "Main Freeze saved your streak (${rollover.updatedStreakState.mainFreezeWallet}/3 left)",
+                    tone = TodayToastTone.INFO,
+                )
+
+                rollover.totalRoutineFreezesConsumed > 0 -> emitToast(
+                    message = "Routine Freeze protected your streaks (${rollover.updatedStreakState.routineFreezeWallet}/3 left)",
+                    tone = TodayToastTone.INFO,
+                )
+
+                lastOutcome == app.promise.core.domain.rollover.MainDayOutcome.BROKEN -> emitToast(
+                    message = "Fresh start · 1 Signal + 30m study reignites your flame",
                     tone = TodayToastTone.INFO,
                 )
             }
@@ -206,12 +228,45 @@ class TodayViewModel @Inject constructor(
         }
     }
 
+    private fun openQuickAddTask() {
+        val occupied = liveTodaySnapshot.value?.occupiedSignalSlots ?: 0
+        val smartKind = if (occupied >= SignalCapEngine.MAX_DAILY_SIGNAL_SLOTS) TaskKind.NOISE else TaskKind.SIGNAL
+        interactionState.update { it.copy(activeModal = TodayModal.AddTask(selectedKind = smartKind)) }
+    }
+
     private fun openAddTask(initialKind: TaskKind) {
         val occupied = liveTodaySnapshot.value?.occupiedSignalSlots ?: 0
         if (initialKind == TaskKind.SIGNAL && occupied >= SignalCapEngine.MAX_DAILY_SIGNAL_SLOTS) {
             interactionState.update { it.copy(activeModal = TodayModal.SignalSlotsFull(pendingTitle = "")) }
         } else {
             interactionState.update { it.copy(activeModal = TodayModal.AddTask(selectedKind = initialKind)) }
+        }
+    }
+
+    private fun updateEditTaskTitle(value: String) {
+        interactionState.update { state ->
+            val modal = state.activeModal
+            if (modal is TodayModal.TaskActions) {
+                state.copy(activeModal = modal.copy(draftTitle = value, validationError = null))
+            } else {
+                state
+            }
+        }
+    }
+
+    private fun saveEditTaskTitle() {
+        val modal = interactionState.value.activeModal as? TodayModal.TaskActions ?: return
+        val trimmed = modal.draftTitle.trim()
+        if (trimmed.isEmpty()) {
+            interactionState.update {
+                it.copy(activeModal = modal.copy(validationError = "Enter a task title first"))
+            }
+            return
+        }
+        viewModelScope.launch {
+            todayRepository.updateTaskTitle(modal.task.id, trimmed)
+            interactionState.update { it.copy(activeModal = TodayModal.None) }
+            emitToast(message = "Task updated", tone = TodayToastTone.INFO)
         }
     }
 
@@ -495,6 +550,8 @@ class TodayViewModel @Inject constructor(
     private fun buildFlameHero(snapshot: TodaySnapshot): FlameHeroModel {
         val eval = snapshot.streakEvaluation
         val mins = snapshot.loggedStudyMinutes
+        val signalCount = snapshot.tasks.count { it.kind == TaskKind.SIGNAL }
+        val completedSignals = snapshot.tasks.count { it.kind == TaskKind.SIGNAL && it.isCompleted }
 
         return when (eval.tier) {
             DailyStreakTier.NONE -> {
@@ -517,12 +574,14 @@ class TodayViewModel @Inject constructor(
                     subtitle = subtitle,
                     trailingStat = "$mins / 30m",
                     progress = progress,
+                    meetsStreakTaskCondition = eval.meetsTaskConditionForStreak,
+                    meetsStreakStudyCondition = eval.meetsStudyConditionForStreak,
+                    completedSignals = completedSignals,
+                    totalSignals = signalCount,
                 )
             }
 
             DailyStreakTier.STREAK -> {
-                val signalCount = snapshot.tasks.count { it.kind == TaskKind.SIGNAL }
-                val completedSignals = snapshot.tasks.count { it.kind == TaskKind.SIGNAL && it.isCompleted }
                 val targetSignals = maxOf(signalCount, StreakEngine.SUPER_STREAK_MIN_SIGNALS)
                 val signalRatio = (completedSignals.toFloat() / targetSignals.toFloat()).coerceIn(0f, 1f)
                 val studyRatio = (mins.toFloat() / StreakEngine.SUPER_STREAK_MIN_STUDY_MINUTES.toFloat()).coerceIn(0f, 1f)
@@ -533,7 +592,7 @@ class TodayViewModel @Inject constructor(
                         "${eval.remainingSignalCompletionsForSuper} Signal + ${eval.remainingStudyMinutesForSuper}m left for Super Streak"
 
                     eval.remainingSignalCompletionsForSuper > 0 ->
-                        "Finish ${eval.remainingSignalCompletionsForSuper} more Signal for Super Streak (+50% XP)"
+                        "${eval.remainingSignalCompletionsForSuper} Signal left for Super Streak (+50% XP)"
 
                     else ->
                         "${eval.remainingStudyMinutesForSuper}m study left for Super Streak (+50% XP)"
@@ -544,6 +603,10 @@ class TodayViewModel @Inject constructor(
                     subtitle = subtitle,
                     trailingStat = "$mins / 90m",
                     progress = progress,
+                    meetsStreakTaskCondition = eval.meetsTaskConditionForStreak,
+                    meetsStreakStudyCondition = eval.meetsStudyConditionForStreak,
+                    completedSignals = completedSignals,
+                    totalSignals = signalCount,
                 )
             }
 
@@ -553,6 +616,10 @@ class TodayViewModel @Inject constructor(
                 subtitle = "All Signals cleared · ${mins}m studied today",
                 trailingStat = "+50% XP",
                 progress = 1f,
+                meetsStreakTaskCondition = true,
+                meetsStreakStudyCondition = true,
+                completedSignals = completedSignals,
+                totalSignals = signalCount,
             )
         }
     }

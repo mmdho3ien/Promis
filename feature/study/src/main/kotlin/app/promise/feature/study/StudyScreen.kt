@@ -3,6 +3,8 @@ package app.promise.feature.study
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,15 +15,23 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -29,6 +39,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.promise.core.data.repository.ExamWithReadiness
 import app.promise.core.designsystem.component.PromiseBottomScrollFade
+import app.promise.core.designsystem.component.PromiseChip
 import app.promise.core.designsystem.component.PromiseCompactPrimaryButton
 import app.promise.core.designsystem.component.PromiseCompletionRing
 import app.promise.core.designsystem.component.PromiseFeedbackPill
@@ -55,6 +66,7 @@ import app.promise.core.domain.study.ExamReadinessPulse
 import app.promise.feature.study.timer.FocusTimerPhase
 import app.promise.feature.study.timer.formatTimerSeconds
 import kotlinx.coroutines.delay
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
 private val HOMEWORK_DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d")
@@ -204,9 +216,10 @@ private fun StudyHubContent(
     val type = PromiseTheme.typography
     val timer = state.timerState
     val scrollState = rememberScrollState()
+    var showCompletedHomeworks by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Header: Display title on left, white tactile Books manager button on right
+        // Header: Display title on left, calm Slate Raised Books manager button on right
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -222,7 +235,7 @@ private fun StudyHubContent(
                 leadingIcon = {
                     PromiseMinimalIcon(
                         icon = MinimalIcon.Book,
-                        tint = colors.inkNight,
+                        tint = colors.paper,
                         size = 15.dp,
                     )
                 },
@@ -232,9 +245,13 @@ private fun StudyHubContent(
         if (state.isLoading) {
             StudyLoadingSkeleton(modifier = Modifier.weight(1f))
         } else {
-            Box(modifier = Modifier.weight(1f)) {
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.TopCenter,
+            ) {
                 Column(
                     modifier = Modifier
+                        .widthIn(max = PromiseLayout.maxContentWidth)
                         .fillMaxSize()
                         .verticalScroll(scrollState)
                         .padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp),
@@ -332,6 +349,55 @@ private fun StudyHubContent(
                         Spacer(Modifier.height(6.dp))
                     }
 
+                    // Interactive History Chips: Study Log (notes & sessions) + Archived Exams (1–20 scores)
+                    if (state.recentSessions.isNotEmpty() || state.archivedExams.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (state.recentSessions.isNotEmpty()) {
+                                val logLabel = if (state.todayStudyMinutes > 0) {
+                                    "Today ${state.todayStudyMinutes}m · Log"
+                                } else {
+                                    "Study Log (${state.recentSessions.size})"
+                                }
+                                PromiseChip(
+                                    label = logLabel,
+                                    onClick = { onIntent(StudyIntent.OpenStudyLog) },
+                                    leadingIcon = {
+                                        PromiseStickerIcon(StickerIcon.Clock, colors.xpBlue, size = 20.dp)
+                                    },
+                                    trailingIcon = {
+                                        PromiseMinimalIcon(MinimalIcon.ChevronRight, tint = colors.textSecondary, size = 15.dp)
+                                    },
+                                )
+                            }
+                            if (state.archivedExams.isNotEmpty()) {
+                                val avgScore = state.archivedExams.mapNotNull { it.exam.score }
+                                    .takeIf { it.isNotEmpty() }
+                                    ?.average()
+                                val archiveLabel = if (avgScore != null) {
+                                    "Archived (${state.archivedExams.size}) · ${"%.1f".format(avgScore)}/20"
+                                } else {
+                                    "Archived (${state.archivedExams.size})"
+                                }
+                                PromiseChip(
+                                    label = archiveLabel,
+                                    onClick = { onIntent(StudyIntent.OpenArchivedExams) },
+                                    leadingIcon = {
+                                        PromiseStickerIcon(StickerIcon.Cap, colors.mint, size = 20.dp)
+                                    },
+                                    trailingIcon = {
+                                        PromiseMinimalIcon(MinimalIcon.ChevronRight, tint = colors.textSecondary, size = 15.dp)
+                                    },
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(PromiseLayout.sectionGap))
+                    }
+
                     // Exams
                     PromiseSectionHeader(
                         title = "Exams",
@@ -369,28 +435,13 @@ private fun StudyHubContent(
                         }
                     }
 
-                    if (state.archivedExams.isNotEmpty() || state.todayStudyMinutes > 0) {
-                        Spacer(Modifier.height(10.dp))
-                        val metaLine = buildList {
-                            if (state.todayStudyMinutes > 0) add("Today ${state.todayStudyMinutes}m")
-                            if (state.archivedExams.isNotEmpty()) {
-                                add("${state.archivedExams.size} archived")
-                            }
-                        }.joinToString(" · ")
-                        PromiseText(
-                            text = metaLine,
-                            style = type.meta,
-                            color = colors.textSecondary,
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                        )
-                    }
-
                     // Homework
                     Spacer(Modifier.height(PromiseLayout.sectionGap))
-                    val pendingHwCount = state.homeworks.count { !it.isCompleted }
+                    val pendingHomeworks = state.homeworks.filter { !it.isCompleted }
+                    val completedHomeworks = state.homeworks.filter { it.isCompleted }
                     PromiseSectionHeader(
                         title = "Homework",
-                        countLabel = pendingHwCount.takeIf { it > 0 }?.toString(),
+                        countLabel = pendingHomeworks.size.takeIf { it > 0 }?.toString(),
                         actionLabel = "+ Add",
                         onActionClick = { onIntent(StudyIntent.OpenCreateHomework) },
                     )
@@ -415,12 +466,50 @@ private fun StudyHubContent(
                         }
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
-                            state.homeworks.forEach { hw ->
+                            pendingHomeworks.forEach { hw ->
                                 HomeworkCard(
                                     homework = hw,
+                                    logicalDate = state.logicalDate,
                                     onToggle = { onIntent(StudyIntent.ToggleHomework(hw.id)) },
-                                    onLongPress = { onIntent(StudyIntent.OpenHomeworkActions(hw)) },
+                                    onOpenActions = { onIntent(StudyIntent.OpenHomeworkActions(hw)) },
                                 )
+                            }
+
+                            if (completedHomeworks.isNotEmpty()) {
+                                val effectiveExpanded = showCompletedHomeworks || pendingHomeworks.isEmpty()
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = if (pendingHomeworks.isNotEmpty()) 6.dp else 0.dp)
+                                        .clickable(role = Role.Button) {
+                                            showCompletedHomeworks = !effectiveExpanded
+                                        }
+                                        .padding(horizontal = 4.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    PromiseText(
+                                        text = "Completed (${completedHomeworks.size})",
+                                        style = type.sectionLabel,
+                                        color = colors.textSecondary,
+                                    )
+                                    PromiseText(
+                                        text = if (effectiveExpanded) "Hide" else "Show",
+                                        style = type.meta,
+                                        color = colors.violet,
+                                    )
+                                }
+
+                                if (effectiveExpanded) {
+                                    completedHomeworks.forEach { hw ->
+                                        HomeworkCard(
+                                            homework = hw,
+                                            logicalDate = state.logicalDate,
+                                            onToggle = { onIntent(StudyIntent.ToggleHomework(hw.id)) },
+                                            onOpenActions = { onIntent(StudyIntent.OpenHomeworkActions(hw)) },
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -439,6 +528,7 @@ private fun StudyHubContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = PromiseLayout.screenMargin, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 val ctaLabel = when {
                     timer.phase == FocusTimerPhase.AWAITING_LOG -> "Log Focus Session"
@@ -449,6 +539,7 @@ private fun StudyHubContent(
                     text = ctaLabel,
                     onClick = { onIntent(StudyIntent.OpenFocusTimer) },
                     trailingIcon = { PromiseFlatBoltIcon(color = colors.xpBlue, size = 20.dp) },
+                    modifier = Modifier.widthIn(max = PromiseLayout.maxContentWidth),
                 )
             }
         }
@@ -508,24 +599,21 @@ private fun UpcomingExamCard(
 @Composable
 private fun HomeworkCard(
     homework: Homework,
+    logicalDate: LocalDate,
     onToggle: () -> Unit,
-    onLongPress: () -> Unit,
+    onOpenActions: () -> Unit,
 ) {
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
     val soundEnabled = PromiseTheme.soundEffectsEnabled
     val soundPlayer = PromiseTheme.soundPlayer
     val done = homework.isCompleted
+    val isOverdue = !done && homework.dueDate != null && homework.dueDate!!.isBefore(logicalDate)
 
     PromiseOutlinedCard(
-        onClick = {
-            if (!done && soundEnabled) {
-                soundPlayer.play(PromiseSoundCue.TASK_COMPLETE)
-            }
-            onToggle()
-        },
-        onLongClick = onLongPress,
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+        onClick = onOpenActions,
+        onLongClick = onOpenActions,
+        contentPadding = PaddingValues(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -548,15 +636,44 @@ private fun HomeworkCard(
                 PromiseText(
                     text = buildString {
                         append(homework.subjectName)
-                        homework.dueDate?.let { append(" · Due ${it.format(HOMEWORK_DATE_FORMAT)}") }
+                        homework.dueDate?.let { due ->
+                            if (isOverdue) {
+                                append(" · Overdue (${due.format(HOMEWORK_DATE_FORMAT)})")
+                            } else {
+                                append(" · Due ${due.format(HOMEWORK_DATE_FORMAT)}")
+                            }
+                        }
                     },
                     style = type.body,
-                    color = if (done) colors.textTertiary else colors.textSecondary,
+                    color = when {
+                        done -> colors.textTertiary
+                        isOverdue -> colors.rose
+                        else -> colors.textSecondary
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            PromiseCompletionRing(checked = done)
+            Box(
+                modifier = Modifier
+                    .size(PromiseLayout.minTouch)
+                    .semantics {
+                        contentDescription = if (done) {
+                            "Mark ${homework.title} incomplete"
+                        } else {
+                            "Complete ${homework.title}"
+                        }
+                    }
+                    .clickable(role = Role.Checkbox) {
+                        if (!done && soundEnabled) {
+                            soundPlayer.play(PromiseSoundCue.TASK_COMPLETE)
+                        }
+                        onToggle()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                PromiseCompletionRing(checked = done)
+            }
         }
     }
 }

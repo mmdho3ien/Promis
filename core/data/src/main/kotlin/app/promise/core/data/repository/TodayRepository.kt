@@ -83,6 +83,7 @@ interface TodayRepository {
         sourceId: String? = null,
     ): AddTodayTaskResult
 
+    suspend fun updateTaskTitle(taskId: String, newTitle: String): TodayTask? = null
     suspend fun toggleTaskCompletion(taskId: String): GamificationFeedback
     suspend fun deleteTask(taskId: String): DeleteTodayTaskResult?
     suspend fun convertTaskKind(taskId: String, targetKind: TaskKind): ConvertTaskKindResult
@@ -107,6 +108,7 @@ class DefaultTodayRepository @Inject constructor(
     private val syncOutboxDao: SyncOutboxDao,
     private val sideEffects: GamificationSideEffectProcessor,
     private val syncScheduler: SyncScheduler,
+    private val celebrationBus: CelebrationEventBus,
 ) : TodayRepository {
 
     override fun observeTodaySnapshot(logicalDate: LocalDate): Flow<TodaySnapshot> {
@@ -114,14 +116,14 @@ class DefaultTodayRepository @Inject constructor(
         return combine(
             todayTaskDao.observeForDate(dateStr),
             studyDao.observeStudyMinutesForDate(dateStr),
-            xpLedgerDao.observeAll(),
+            xpLedgerDao.observeTotalXp(),
             gamificationStateDao.observeState(),
-        ) { taskEntities, studyMinutes, xpEntities, stateEntity ->
+        ) { taskEntities, studyMinutes, rawTotalXp, stateEntity ->
             val tasks = taskEntities.map { it.toDomain() }
             val snap = DailyActivitySnapshot.from(logicalDate, tasks, studyMinutes)
             val eval = StreakEngine.evaluate(snap)
             val streakState = stateEntity?.toStreakState() ?: StreakState()
-            val totalXp = XpLedger.totalXp(xpEntities.map { it.toDomain() })
+            val totalXp = rawTotalXp.coerceAtLeast(0)
             val booster = stateEntity?.toActiveBooster()?.takeIf {
                 it.isActiveAt(dayClock.nowInstant().toEpochMilli())
             }
@@ -189,6 +191,45 @@ class DefaultTodayRepository @Inject constructor(
         return result
     }
 
+    override suspend fun updateTaskTitle(taskId: String, newTitle: String): TodayTask? {
+        val trimmed = newTitle.trim()
+        require(trimmed.isNotEmpty()) { "Task title must not be blank." }
+        val now = dayClock.nowInstant().toEpochMilli()
+
+        val updated = transactionRunner.runInTransaction {
+            val existing = todayTaskDao.getById(taskId) ?: return@runInTransaction null
+            if (existing.isDeleted) return@runInTransaction null
+            val updatedEntity = existing.copy(title = trimmed, updatedAtEpochMs = now)
+            todayTaskDao.upsert(updatedEntity)
+            syncOutboxDao.enqueue(
+                SyncCoordinator.outboxUpsert(
+                    collection = SyncCollections.TODAY_TASKS,
+                    documentId = updatedEntity.id,
+                    payloadJson = PromiseJson.instance.encodeToString(updatedEntity),
+                    timestampEpochMs = now,
+                ),
+            )
+            if (existing.origin == TaskOrigin.PROJECT.name && existing.sourceId != null) {
+                projectDao.getTaskById(existing.sourceId)?.let { pt ->
+                    val updatedPt = pt.copy(title = trimmed, updatedAtEpochMs = now)
+                    projectDao.upsertTask(updatedPt)
+                    syncOutboxDao.enqueue(
+                        SyncCoordinator.outboxUpsert(
+                            collection = SyncCollections.PROJECT_TASKS,
+                            documentId = updatedPt.id,
+                            payloadJson = PromiseJson.instance.encodeToString(updatedPt),
+                            timestampEpochMs = now,
+                        ),
+                    )
+                }
+            }
+            updatedEntity.toDomain()
+        }
+
+        if (updated != null) syncScheduler.requestImmediateSync()
+        return updated
+    }
+
     override suspend fun toggleTaskCompletion(taskId: String): GamificationFeedback {
         val now = dayClock.nowInstant().toEpochMilli()
 
@@ -197,6 +238,7 @@ class DefaultTodayRepository @Inject constructor(
             if (entity.isDeleted) return@runInTransaction GamificationFeedback.EMPTY
 
             val currentTask = entity.toDomain()
+            val wasSuperBefore = sideEffects.isSuperStreakActiveFor(currentTask.logicalDate)
             val newCompleted = !currentTask.isCompleted
             val updatedTask = currentTask.copy(
                 isCompleted = newCompleted,
@@ -339,13 +381,25 @@ class DefaultTodayRepository @Inject constructor(
                 )
             }
 
-            sideEffects.commitEventsAndProcessSideEffects(
+            val commitFeedback = sideEffects.commitEventsAndProcessSideEffects(
                 previousLedger = previousLedger,
                 primaryEvents = primaryEvents,
                 logicalDate = updatedTask.logicalDate,
                 nowEpochMs = now,
                 projectClearBonusAwarded = projectClearBonusAwarded,
             )
+            if (newCompleted && !wasSuperBefore && isSuperNow) {
+                val currentStreak = stateEntity?.currentMainStreak ?: 0
+                val studyMin = studyDao.getStudyMinutesForDate(updatedTask.logicalDate.toString())
+                celebrationBus.enqueueSuperStreak(
+                    streakDays = StreakEngine.displayedMainStreak(
+                        currentStreak,
+                        app.promise.core.domain.model.DailyStreakTier.SUPER_STREAK,
+                    ),
+                    studyMinutes = studyMin,
+                )
+            }
+            commitFeedback
         }
 
         syncScheduler.requestImmediateSync()

@@ -16,6 +16,9 @@ interface TodayTaskDao {
     suspend fun getForDate(logicalDate: String): List<TodayTaskEntity>
 
     @Query("SELECT * FROM today_tasks WHERE logicalDate >= :fromDate AND logicalDate < :toDateExclusive AND isDeleted = 0")
+    fun observeInDateRange(fromDate: String, toDateExclusive: String): Flow<List<TodayTaskEntity>>
+
+    @Query("SELECT * FROM today_tasks WHERE logicalDate >= :fromDate AND logicalDate < :toDateExclusive AND isDeleted = 0")
     suspend fun getInDateRange(fromDate: String, toDateExclusive: String): List<TodayTaskEntity>
 
     @Query("SELECT * FROM today_tasks WHERE id = :id LIMIT 1")

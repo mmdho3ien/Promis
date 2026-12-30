@@ -67,6 +67,7 @@ class DefaultRoutineRepository @Inject constructor(
     private val syncOutboxDao: SyncOutboxDao,
     private val sideEffects: GamificationSideEffectProcessor,
     private val syncScheduler: SyncScheduler,
+    private val celebrationBus: CelebrationEventBus,
 ) : RoutineRepository {
 
     override fun observeRoutineFreezeSummary(): Flow<RoutineFreezeSummary> =
@@ -231,6 +232,11 @@ class DefaultRoutineRepository @Inject constructor(
                         )
                         primaryEvents += evs
                         runningLedger = runningLedger + evs
+                        celebrationBus.enqueueRoutineMilestone(
+                            routineTitle = routine.title,
+                            milestoneDays = milestone.milestoneDays,
+                            xpReward = milestone.xpAmount,
+                        )
                     }
 
                     val updatedRoutineEntity = routine.copy(

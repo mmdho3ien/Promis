@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import app.promise.core.designsystem.component.PromiseBookTile
 import app.promise.core.designsystem.component.PromiseBottomScrollFade
 import app.promise.core.designsystem.component.PromiseCompletionRing
+import app.promise.core.designsystem.component.PromiseDatePickerContent
 import app.promise.core.designsystem.component.PromiseDestructiveButton
 import app.promise.core.designsystem.component.PromiseDrumWheelPicker
 import app.promise.core.designsystem.component.PromiseInfoRow
@@ -97,6 +98,17 @@ internal fun StudyModalHost(
                 books = state.books,
                 onIntent = onIntent,
             )
+
+            StudyModal.StudyLog -> StudyLogSheetContent(
+                state = state,
+                onIntent = onIntent,
+            )
+
+            StudyModal.ArchivedExams -> ArchivedExamsSheetContent(
+                state = state,
+                onIntent = onIntent,
+            )
+
             is StudyModal.CreateBook -> CreateBookSheetContent(modal = active, onIntent = onIntent)
             is StudyModal.BookDetail -> {
                 val book = state.bookById(active.bookId)
@@ -150,6 +162,214 @@ internal fun StudyModalHost(
                 onIntent = onIntent,
             )
         }
+    }
+}
+
+@Composable
+private fun ColumnScope.StudyLogSheetContent(
+    state: StudyUiState,
+    onIntent: (StudyIntent) -> Unit,
+) {
+    val colors = PromiseTheme.colors
+    val type = PromiseTheme.typography
+    val scrollState = rememberScrollState()
+    val total7dMinutes = state.recentSessions.sumOf { it.durationMinutes }
+
+    PromiseSheetHeader(
+        title = "Study Log",
+        onClose = { onIntent(StudyIntent.DismissModal) },
+        leadingIcon = {
+            PromiseStickerIcon(StickerIcon.Clock, colors.xpBlue, size = 28.dp)
+        },
+    )
+    PromiseText(
+        text = "Last 7 days · ${total7dMinutes}m focused across ${state.recentSessions.size} ${if (state.recentSessions.size == 1) "session" else "sessions"}",
+        style = type.body,
+        color = colors.textSecondary,
+    )
+    Spacer(Modifier.height(14.dp))
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .weight(1f, fill = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(scrollState),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (state.recentSessions.isEmpty()) {
+                PromiseInfoRow(contentPadding = PaddingValues(16.dp)) {
+                    PromiseText(
+                        text = "No study sessions logged in the last 7 days.",
+                        style = type.body,
+                        color = colors.textSecondary,
+                    )
+                }
+            } else {
+                state.recentSessions.forEach { session ->
+                    val targetName = when (session.targetType) {
+                        StudyTargetType.BOOK -> state.bookById(session.targetId)?.title ?: "Book"
+                        StudyTargetType.HOMEWORK -> state.homeworks.firstOrNull { it.id == session.targetId }?.title ?: "Homework"
+                        StudyTargetType.EXAM_CHAPTER -> state.chapterById(session.targetId)?.title ?: "Exam Chapter"
+                    }
+                    val dateLabel = if (session.logicalDate == state.logicalDate) {
+                        "Today"
+                    } else {
+                        session.logicalDate.format(SHORT_DATE_FORMAT)
+                    }
+                    val tagLabel = session.outputTag.name.lowercase().replaceFirstChar { it.uppercase() }
+                    val xp = session.durationMinutes * XpEconomy.STUDY_XP_PER_MINUTE
+                    PromiseInfoRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                PromiseText(
+                                    text = targetName,
+                                    style = type.title,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                PromiseText(
+                                    text = "${session.durationMinutes}m · +$xp XP",
+                                    style = type.meta,
+                                    color = colors.xpBlue,
+                                    maxLines = 1,
+                                )
+                            }
+                            PromiseText(
+                                text = "$dateLabel · $tagLabel",
+                                style = type.meta,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                            )
+                            session.note?.takeIf { it.isNotBlank() }?.let { note ->
+                                PromiseText(
+                                    text = note,
+                                    style = type.body,
+                                    color = colors.paper,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        PromiseBottomScrollFade(
+            visible = scrollState.canScrollForward,
+            fadeColor = colors.inkNight,
+            height = 36.dp,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
+    }
+}
+
+@Composable
+private fun ColumnScope.ArchivedExamsSheetContent(
+    state: StudyUiState,
+    onIntent: (StudyIntent) -> Unit,
+) {
+    val colors = PromiseTheme.colors
+    val type = PromiseTheme.typography
+    val scrollState = rememberScrollState()
+    val scores = state.archivedExams.mapNotNull { it.exam.score }
+    val avgLabel = if (scores.isNotEmpty()) {
+        "Average ${"%.1f".format(scores.average())}/20 across ${state.archivedExams.size} exams"
+    } else {
+        "${state.archivedExams.size} archived exams"
+    }
+
+    PromiseSheetHeader(
+        title = "Archived Exams",
+        onClose = { onIntent(StudyIntent.DismissModal) },
+        leadingIcon = {
+            PromiseStickerIcon(StickerIcon.Cap, colors.mint, size = 28.dp)
+        },
+    )
+    PromiseText(
+        text = avgLabel,
+        style = type.body,
+        color = colors.textSecondary,
+    )
+    Spacer(Modifier.height(14.dp))
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .weight(1f, fill = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(scrollState),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            state.archivedExams.forEach { examItem ->
+                val score = examItem.exam.score ?: 0
+                val scoreColor = when {
+                    score >= XpEconomy.EXAM_SCORE_HIGH_MIN -> colors.sun
+                    score >= XpEconomy.EXAM_SCORE_MID_MIN -> colors.mintSoft
+                    else -> colors.textSecondary
+                }
+                val bookTitle = state.bookById(examItem.exam.bookId)?.title
+                PromiseOutlinedCard(
+                    onClick = { onIntent(StudyIntent.OpenExamDetail(examItem.exam.id)) },
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            PromiseText(
+                                text = examItem.exam.title,
+                                style = type.title,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            PromiseText(
+                                text = buildString {
+                                    if (bookTitle != null) append("$bookTitle · ")
+                                    append(examItem.exam.examDate.format(SHORT_DATE_FORMAT))
+                                },
+                                style = type.meta,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                            )
+                        }
+                        PromiseText(
+                            text = "$score/20",
+                            style = type.headline,
+                            color = scoreColor,
+                            maxLines = 1,
+                        )
+                        PromiseMinimalIcon(MinimalIcon.ChevronRight, tint = colors.textSecondary, size = 18.dp)
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        PromiseBottomScrollFade(
+            visible = scrollState.canScrollForward,
+            fadeColor = colors.inkNight,
+            height = 36.dp,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
     }
 }
 
@@ -214,7 +434,7 @@ private fun ColumnScope.BooksManagerSheetContent(
 
         PromiseBottomScrollFade(
             visible = scrollState.canScrollForward,
-            fadeColor = colors.drawerPanel,
+            fadeColor = colors.inkNight,
             height = 36.dp,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
@@ -283,47 +503,10 @@ private fun ColumnScope.CreateBookSheetContent(
         Spacer(Modifier.height(16.dp))
         PromiseText(text = "Color tile", style = type.sectionLabel, color = colors.textSecondary)
         Spacer(Modifier.height(8.dp))
-        // 6 swatches in 48dp touch containers using SpaceBetween so 360dp viewports never clip
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            STUDY_BOOK_PALETTE.forEach { hex ->
-                val selected = hex == modal.colorHex
-                Box(
-                    modifier = Modifier
-                        .size(PromiseLayout.minTouch)
-                        .clickable(role = Role.Button) { onIntent(StudyIntent.SelectBookDraftColor(hex)) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .then(
-                                if (selected) {
-                                    Modifier.border(2.5.dp, colors.paper, CircleShape)
-                                } else {
-                                    Modifier
-                                },
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(Color(hex)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (selected) {
-                                PromiseMinimalIcon(icon = MinimalIcon.Check, tint = colors.inkNight, size = 17.dp)
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        BookColorSwatchRow(
+            selectedHex = modal.colorHex,
+            onSelect = { onIntent(StudyIntent.SelectBookDraftColor(it)) },
+        )
 
         Spacer(Modifier.height(16.dp))
         Row(
@@ -354,6 +537,54 @@ private fun ColumnScope.CreateBookSheetContent(
         text = "Create Book",
         onClick = { onIntent(StudyIntent.SubmitCreateBook) },
     )
+}
+
+@Composable
+private fun BookColorSwatchRow(
+    selectedHex: Long,
+    onSelect: (Long) -> Unit,
+) {
+    val colors = PromiseTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        STUDY_BOOK_PALETTE.forEach { hex ->
+            val selected = hex == selectedHex
+            Box(
+                modifier = Modifier
+                    .size(PromiseLayout.minTouch)
+                    .clickable(role = Role.Button) { onSelect(hex) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .then(
+                            if (selected) {
+                                Modifier.border(2.5.dp, colors.paper, CircleShape)
+                            } else {
+                                Modifier
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color(hex)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (selected) {
+                            PromiseMinimalIcon(icon = MinimalIcon.Check, tint = colors.inkNight, size = 17.dp)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -396,12 +627,90 @@ private fun ColumnScope.BookDetailSheetContent(
             null
         },
     )
-    PromiseText(
-        text = "${chapters.size} ${if (chapters.size == 1) "chapter" else "chapters"}",
-        style = type.body,
-        color = colors.textSecondary,
-    )
-    Spacer(Modifier.height(14.dp))
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PromiseText(
+            text = "${chapters.size} ${if (chapters.size == 1) "chapter" else "chapters"}",
+            style = type.body,
+            color = colors.textSecondary,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PromiseOptionPill(
+                label = if (modal.isEditingBook) "Editing" else "Edit Book",
+                selected = modal.isEditingBook,
+                onClick = {
+                    if (modal.isEditingBook) {
+                        onIntent(StudyIntent.CancelEditBook)
+                    } else {
+                        onIntent(StudyIntent.StartEditBook(book))
+                    }
+                },
+            )
+            PromiseOptionPill(
+                label = "+ Chapter",
+                selected = modal.showAddChapter,
+                onClick = { onIntent(StudyIntent.ToggleAddChapterForm) },
+            )
+        }
+    }
+
+    if (modal.isEditingBook) {
+        Spacer(Modifier.height(10.dp))
+        PromiseOutlinedCard(contentPadding = PaddingValues(14.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PromiseTextField(
+                    value = modal.editBookTitle,
+                    onValueChange = { onIntent(StudyIntent.UpdateEditBookTitle(it)) },
+                    placeholder = "Book title",
+                    onImeAction = { onIntent(StudyIntent.SubmitEditBook) },
+                )
+                BookColorSwatchRow(
+                    selectedHex = modal.editBookColorHex,
+                    onSelect = { onIntent(StudyIntent.SelectEditBookColor(it)) },
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PromiseSecondaryButton(
+                        text = "Save Book",
+                        onClick = { onIntent(StudyIntent.SubmitEditBook) },
+                    )
+                    PromiseSecondaryButton(
+                        text = "Cancel",
+                        onClick = { onIntent(StudyIntent.CancelEditBook) },
+                    )
+                }
+            }
+        }
+    }
+
+    if (modal.showAddChapter) {
+        Spacer(Modifier.height(10.dp))
+        PromiseOutlinedCard(contentPadding = PaddingValues(14.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PromiseTextField(
+                    value = modal.newChapterTitle,
+                    onValueChange = { onIntent(StudyIntent.UpdateNewChapterTitle(it)) },
+                    placeholder = "Chapter ${chapters.size + 1} title",
+                    onImeAction = { onIntent(StudyIntent.SubmitAddChapter) },
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PromiseSecondaryButton(
+                        text = "Add Chapter",
+                        onClick = { onIntent(StudyIntent.SubmitAddChapter) },
+                    )
+                    PromiseSecondaryButton(
+                        text = "Cancel",
+                        onClick = { onIntent(StudyIntent.ToggleAddChapterForm) },
+                    )
+                }
+            }
+        }
+    }
+
+    Spacer(Modifier.height(12.dp))
 
     Box(
         modifier = Modifier
@@ -425,15 +734,32 @@ private fun ColumnScope.BookDetailSheetContent(
                                 placeholder = "Chapter title",
                                 onImeAction = { onIntent(StudyIntent.SubmitRenameChapter) },
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                PromiseSecondaryButton(
-                                    text = "Save",
-                                    onClick = { onIntent(StudyIntent.SubmitRenameChapter) },
-                                )
-                                PromiseSecondaryButton(
-                                    text = "Cancel",
-                                    onClick = { onIntent(StudyIntent.CancelEditChapter) },
-                                )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    PromiseSecondaryButton(
+                                        text = "Save",
+                                        onClick = { onIntent(StudyIntent.SubmitRenameChapter) },
+                                    )
+                                    PromiseSecondaryButton(
+                                        text = "Cancel",
+                                        onClick = { onIntent(StudyIntent.CancelEditChapter) },
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(PromiseLayout.minTouch)
+                                        .semantics { contentDescription = "Delete ${chapter.title}" }
+                                        .clickable(role = Role.Button) {
+                                            onIntent(StudyIntent.DeleteChapter(chapter.id))
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    PromiseMinimalIcon(icon = MinimalIcon.Trash, tint = colors.rose, size = 19.dp)
+                                }
                             }
                         }
                     }
@@ -471,7 +797,7 @@ private fun ColumnScope.BookDetailSheetContent(
 
         PromiseBottomScrollFade(
             visible = scrollState.canScrollForward,
-            fadeColor = colors.drawerPanel,
+            fadeColor = colors.inkNight,
             height = 36.dp,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
@@ -524,8 +850,12 @@ private fun ColumnScope.CreateHomeworkSheetContent(
         "+7d" to 7,
         "None" to null,
     )
+    val resolvedDueDate = modal.customDueDate ?: modal.dueInDays?.let { logicalDate.plusDays(it.toLong()) }
 
-    PromiseSheetHeader(title = "New Homework", onClose = { onIntent(StudyIntent.DismissModal) })
+    PromiseSheetHeader(
+        title = if (modal.isEditing) "Edit Homework" else "New Homework",
+        onClose = { onIntent(StudyIntent.DismissModal) },
+    )
 
     Column(
         modifier = Modifier
@@ -580,7 +910,7 @@ private fun ColumnScope.CreateHomeworkSheetContent(
         }
 
         Spacer(Modifier.height(14.dp))
-        val dueLabel = modal.dueInDays?.let { logicalDate.plusDays(it.toLong()).format(SHORT_DATE_FORMAT) } ?: "No deadline"
+        val dueLabel = resolvedDueDate?.format(SHORT_DATE_FORMAT) ?: "No deadline"
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -596,9 +926,30 @@ private fun ColumnScope.CreateHomeworkSheetContent(
             dueOptions.forEach { (label, days) ->
                 PromiseOptionPill(
                     label = label,
-                    selected = modal.dueInDays == days,
+                    selected = modal.customDueDate == null && modal.dueInDays == days && !modal.showDatePicker,
                     onClick = { onIntent(StudyIntent.SelectHomeworkDraftDueInDays(days)) },
                 )
+            }
+            PromiseOptionPill(
+                label = if (modal.customDueDate != null) modal.customDueDate.format(SHORT_DATE_FORMAT) else "Pick date",
+                selected = modal.customDueDate != null || modal.showDatePicker,
+                onClick = { onIntent(StudyIntent.ToggleHomeworkDatePicker(!modal.showDatePicker)) },
+            )
+        }
+
+        if (modal.showDatePicker) {
+            Spacer(Modifier.height(12.dp))
+            PromiseOutlinedCard(contentPadding = PaddingValues(14.dp)) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    PromiseDatePickerContent(
+                        title = "Due Date",
+                        initialDate = resolvedDueDate ?: logicalDate,
+                        todayDate = logicalDate,
+                        minDate = logicalDate,
+                        onSelectDate = { onIntent(StudyIntent.SelectHomeworkCustomDate(it)) },
+                        onClose = { onIntent(StudyIntent.ToggleHomeworkDatePicker(false)) },
+                    )
+                }
             }
         }
 
@@ -606,7 +957,7 @@ private fun ColumnScope.CreateHomeworkSheetContent(
     }
 
     PromisePrimaryButton(
-        text = "Add Homework",
+        text = if (modal.isEditing) "Save Homework" else "Add Homework",
         onClick = { onIntent(StudyIntent.SubmitCreateHomework) },
     )
 }
@@ -638,6 +989,22 @@ private fun HomeworkActionsSheetContent(
         color = colors.textSecondary,
     )
     Spacer(Modifier.height(16.dp))
+
+    PromiseOutlinedCard(
+        onClick = { onIntent(StudyIntent.OpenEditHomework(homework)) },
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            PromiseMinimalIcon(icon = MinimalIcon.Pencil, tint = colors.paper, size = 22.dp)
+            PromiseText(text = "Edit homework", style = type.title, modifier = Modifier.weight(1f))
+            PromiseMinimalIcon(icon = MinimalIcon.ChevronRight, tint = colors.textSecondary, size = 20.dp)
+        }
+    }
+    Spacer(Modifier.height(PromiseLayout.cardGap))
 
     PromiseOutlinedCard(
         onClick = {
@@ -735,7 +1102,7 @@ private fun HomeworkActionsSheetContent(
 }
 
 /**
- * Clean 2-step exam wizard (eliminating nested vertical scroll):
+ * Clean 2-step exam wizard supporting both Create and Edit (with optional calendar picker):
  * Step 1: Select linked Book & Chapters.
  * Step 2: Enter Exam title & pick exam date.
  */
@@ -749,28 +1116,31 @@ private fun ColumnScope.CreateExamSheetContent(
     val type = PromiseTheme.typography
     val dayValues = remember { (0..90).toList() }
     val selectedBookChapters = state.chaptersByBookId[modal.selectedBookId].orEmpty()
-    val resolvedDate = state.logicalDate.plusDays(modal.daysFromToday.toLong())
-    var step by remember { mutableIntStateOf(1) }
+    val resolvedDate = modal.customExamDate ?: state.logicalDate.plusDays(modal.daysFromToday.toLong())
+    var step by remember(modal.editingExamId) { mutableIntStateOf(if (modal.isEditing) 2 else 1) }
 
+    val prefix = if (modal.isEditing) "Edit Exam" else "New Exam"
     PromiseSheetHeader(
-        title = if (step == 1) "New Exam · 1/2" else "New Exam · 2/2",
+        title = if (step == 1) "$prefix · 1/2" else "$prefix · 2/2",
         onClose = { onIntent(StudyIntent.DismissModal) },
     )
 
     if (step == 1) {
-        Spacer(Modifier.height(14.dp))
-        PromiseText(text = "Linked book", style = type.sectionLabel, color = colors.textSecondary)
-        Spacer(Modifier.height(6.dp))
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            state.books.forEach { book ->
-                PromiseOptionPill(
-                    label = book.title,
-                    selected = modal.selectedBookId == book.id,
-                    onClick = { onIntent(StudyIntent.SelectExamDraftBook(book.id)) },
-                )
+        if (!modal.isEditing) {
+            Spacer(Modifier.height(14.dp))
+            PromiseText(text = "Linked book", style = type.sectionLabel, color = colors.textSecondary)
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                state.books.forEach { book ->
+                    PromiseOptionPill(
+                        label = book.title,
+                        selected = modal.selectedBookId == book.id,
+                        onClick = { onIntent(StudyIntent.SelectExamDraftBook(book.id)) },
+                    )
+                }
             }
         }
 
@@ -857,40 +1227,54 @@ private fun ColumnScope.CreateExamSheetContent(
                 PromiseText(text = modal.validationError, style = type.meta, color = colors.rose)
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(16.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                PromiseText(text = "Days until exam", style = type.sectionLabel, color = colors.textSecondary)
-                PromiseText(
-                    text = if (modal.daysFromToday == 0) "Today (${resolvedDate.format(SHORT_DATE_FORMAT)})"
-                    else resolvedDate.format(SHORT_DATE_FORMAT),
-                    style = type.meta,
-                    color = colors.violet,
+                PromiseText(text = "Exam date", style = type.sectionLabel, color = colors.textSecondary)
+                PromiseOptionPill(
+                    label = if (modal.showDatePicker) "Quick days" else resolvedDate.format(SHORT_DATE_FORMAT) + " · Calendar",
+                    selected = modal.showDatePicker || modal.customExamDate != null,
+                    onClick = { onIntent(StudyIntent.ToggleExamDatePicker(!modal.showDatePicker)) },
                 )
             }
             Spacer(Modifier.height(8.dp))
-            PromiseDrumWheelPicker(
-                values = dayValues,
-                selectedValue = modal.daysFromToday.coerceIn(0, 90),
-                onValueSelected = { onIntent(StudyIntent.SelectExamDraftDaysUntil(it)) },
-                visibleSideCount = 1,
-                itemHeight = 60.dp,
-                valueFormatter = { if (it == 0) "0d" else "${it}d" },
-            )
+            if (modal.showDatePicker) {
+                PromiseOutlinedCard(contentPadding = PaddingValues(14.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        PromiseDatePickerContent(
+                            title = "Exam Date",
+                            initialDate = resolvedDate,
+                            todayDate = state.logicalDate,
+                            minDate = state.logicalDate,
+                            onSelectDate = { onIntent(StudyIntent.SelectExamCustomDate(it)) },
+                            onClose = { onIntent(StudyIntent.ToggleExamDatePicker(false)) },
+                        )
+                    }
+                }
+            } else {
+                PromiseDrumWheelPicker(
+                    values = dayValues,
+                    selectedValue = modal.daysFromToday.coerceIn(0, 90),
+                    onValueSelected = { onIntent(StudyIntent.SelectExamDraftDaysUntil(it)) },
+                    visibleSideCount = 1,
+                    itemHeight = 60.dp,
+                    valueFormatter = { if (it == 0) "0d" else "${it}d" },
+                )
+            }
             Spacer(Modifier.height(16.dp))
         }
 
         PromisePrimaryButton(
-            text = "Create Exam",
+            text = if (modal.isEditing) "Save Exam" else "Create Exam",
             onClick = { onIntent(StudyIntent.SubmitCreateExam) },
         )
         Spacer(Modifier.height(8.dp))
         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             PromiseSecondaryButton(
-                text = "Back to Chapters",
+                text = "Edit Chapters (${modal.selectedChapterIds.size})",
                 onClick = { step = 1 },
             )
         }
@@ -1047,7 +1431,7 @@ private fun ColumnScope.FocusTargetPickerSheetContent(
 
         PromiseBottomScrollFade(
             visible = scrollState.canScrollForward,
-            fadeColor = colors.drawerPanel,
+            fadeColor = colors.inkNight,
             height = 36.dp,
             modifier = Modifier.align(Alignment.BottomCenter),
         )

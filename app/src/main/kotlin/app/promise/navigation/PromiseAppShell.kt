@@ -1,8 +1,14 @@
 package app.promise.navigation
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -16,7 +22,12 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +46,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -62,11 +74,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.promise.BuildConfig
 import app.promise.core.data.auth.AuthState
 import app.promise.core.data.repository.PromiseCelebrationEvent
 import app.promise.core.data.sync.SyncStatus
@@ -77,6 +92,7 @@ import app.promise.core.designsystem.component.PromiseCelebrationOverlay
 import app.promise.core.designsystem.component.PromiseDestructiveButton
 import app.promise.core.designsystem.component.PromiseFeedbackPill
 import app.promise.core.designsystem.component.PromiseInfoRow
+import app.promise.core.designsystem.component.PromiseOptionPill
 import app.promise.core.designsystem.component.PromiseOutlinedCard
 import app.promise.core.designsystem.component.PromiseOverlayHost
 import app.promise.core.designsystem.component.PromisePrimaryButton
@@ -89,6 +105,7 @@ import app.promise.core.designsystem.component.PromiseSheetHeader
 import app.promise.core.designsystem.component.PromiseSheetModal
 import app.promise.core.designsystem.component.PromiseSwitch
 import app.promise.core.designsystem.component.PromiseText
+import app.promise.core.designsystem.component.PromiseTextField
 import app.promise.core.designsystem.component.PromiseToastHost
 import app.promise.core.designsystem.component.PromiseTopBar
 import app.promise.core.designsystem.component.rankCrestPaletteForLevel
@@ -114,6 +131,7 @@ import app.promise.feature.study.StudyRoute
 import app.promise.feature.today.TodayRoute
 import kotlinx.coroutines.delay
 import java.text.NumberFormat
+import java.time.LocalDate
 import java.util.Locale
 
 private enum class OverlayScreen {
@@ -141,6 +159,8 @@ fun PromiseAppShell(
         val tabStateHolder = rememberSaveableStateHolder()
         val density = LocalDensity.current
         val slideOffsetPx = with(density) { 24.dp.roundToPx() }
+        val edgeSwipeZonePx = with(density) { 28.dp.toPx() }
+        val edgeSwipeTriggerPx = with(density) { 44.dp.toPx() }
 
         var selectedTab by rememberSaveable { mutableStateOf(NavTabIcon.TodayFlame) }
         var overlay by rememberSaveable { mutableStateOf(OverlayScreen.None) }
@@ -153,14 +173,15 @@ fun PromiseAppShell(
         var lastBackPressMs by remember { mutableLongStateOf(0L) }
         var showExitHint by remember { mutableStateOf(false) }
 
-        val profileName = remember(shellState.authState) {
-            when (val auth = shellState.authState) {
-                is AuthState.SignedIn -> auth.user.displayName?.takeIf { it.isNotBlank() }
-                    ?: auth.user.email?.substringBefore('@')?.takeIf { it.isNotBlank() }
-                    ?: "Promise"
+        val profileName = remember(shellState.authState, shellState.localSettings.localDisplayName) {
+            shellState.localSettings.localDisplayName.takeIf { it.isNotBlank() }
+                ?: when (val auth = shellState.authState) {
+                    is AuthState.SignedIn -> auth.user.displayName?.takeIf { it.isNotBlank() }
+                        ?: auth.user.email?.substringBefore('@')?.takeIf { it.isNotBlank() }
+                        ?: "Promise"
 
-                else -> "Promise"
-            }
+                    else -> "Promise"
+                }
         }
 
         val drawerProgress by animateFloatAsState(
@@ -168,6 +189,12 @@ fun PromiseAppShell(
             animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
             label = "underlay_drawer_progress",
         )
+
+        val canEdgeSwipeDrawer = !drawerOpen &&
+            overlay == OverlayScreen.None &&
+            !routinesSheetOpen &&
+            !isFocusTimerVisible &&
+            shellState.activeCelebration == null
 
         LaunchedEffect(showExitHint) {
             if (showExitHint) {
@@ -271,7 +298,31 @@ fun PromiseAppShell(
                                 Modifier
                             },
                         )
-                        .background(colors.inkNight),
+                        .background(colors.inkNight)
+                        .pointerInput(canEdgeSwipeDrawer, edgeSwipeZonePx, edgeSwipeTriggerPx) {
+                            if (!canEdgeSwipeDrawer) return@pointerInput
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                if (down.position.x > edgeSwipeZonePx) return@awaitEachGesture
+                                var totalDx = 0f
+                                val slopChange = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                                    if (over > 0f) {
+                                        totalDx += over
+                                        change.consume()
+                                    }
+                                }
+                                if (slopChange != null && totalDx > 0f) {
+                                    horizontalDrag(slopChange.id) { change ->
+                                        val dx = change.position.x - change.previousPosition.x
+                                        totalDx += dx
+                                        if (dx > 0f) change.consume()
+                                        if (totalDx >= edgeSwipeTriggerPx) {
+                                            drawerOpen = true
+                                        }
+                                    }
+                                }
+                            }
+                        },
                 ) {
                     Box(
                         modifier = Modifier
@@ -302,14 +353,23 @@ fun PromiseAppShell(
                                     ) {
                                         SettingsScreen(
                                             state = shellState,
+                                            effectiveProfileName = profileName,
                                             onBack = { overlay = OverlayScreen.None },
                                             onToggleHaptics = viewModel::setHapticFeedback,
                                             onToggleSounds = viewModel::setSoundEffects,
+                                            onSaveDisplayName = viewModel::setLocalDisplayName,
+                                            onUpdateFlameReminder = viewModel::setFlameReminder,
+                                            onExportBackup = viewModel::exportBackupToUri,
+                                            onImportBackup = viewModel::importBackupFromUri,
+                                            onUnlockQaLab = viewModel::unlockQaLab,
                                             onToggleTestMode = viewModel::setTestModeEnabled,
                                             onOpenTestLab = { overlay = OverlayScreen.TestMode },
                                             onSyncNow = viewModel::triggerManualSync,
                                             onSignIn = viewModel::signInWithGoogle,
                                             onSignOut = viewModel::signOut,
+                                            onResolveAccountSwitchReplace = viewModel::resolveAccountSwitchReplace,
+                                            onResolveAccountSwitchMerge = viewModel::resolveAccountSwitchMerge,
+                                            onCancelAccountSwitch = viewModel::cancelAccountSwitch,
                                             onDismissAuthMessage = viewModel::dismissAuthMessage,
                                         )
                                     }
@@ -414,6 +474,7 @@ fun PromiseAppShell(
 
                                                         NavTabIcon.ProgressTrophy -> ProgressRoute(
                                                             profileName = profileName,
+                                                            onOpenSettings = { overlay = OverlayScreen.Settings },
                                                         )
                                                     }
                                                 }
@@ -917,7 +978,7 @@ private fun DrawerQuestRow(
                     text = quest.template.title,
                     style = type.meta.copy(color = colors.paper),
                     color = colors.paper,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
@@ -1013,6 +1074,40 @@ private fun GlobalCelebrationHost(
             )
         }
 
+        is PromiseCelebrationEvent.SuperStreakReached -> {
+            PromiseCelebrationOverlay(
+                visible = visible,
+                celebrationKey = displayed.id,
+                eyebrow = "SUPER STREAK",
+                title = "${displayed.streakDays}-Day Super Streak!",
+                subtitle = "${displayed.studyMinutes}m focused · All Signals cleared today",
+                accentColor = colors.streakOrange,
+                soundCue = PromiseSoundCue.SUPER_STREAK,
+                rewardPillText = "2x Freeze Pace Active",
+                onDismiss = onDismiss,
+                emblem = {
+                    PromiseStickerIcon(icon = StickerIcon.Flame, accentColor = colors.streakOrange, size = 64.dp)
+                },
+            )
+        }
+
+        is PromiseCelebrationEvent.RoutineMilestoneReached -> {
+            PromiseCelebrationOverlay(
+                visible = visible,
+                celebrationKey = displayed.id,
+                eyebrow = "ROUTINE MILESTONE",
+                title = "${displayed.milestoneDays}-Day Consistency",
+                subtitle = displayed.routineTitle,
+                accentColor = colors.mint,
+                soundCue = PromiseSoundCue.ROUTINE_MILESTONE,
+                rewardPillText = "+${numFmt.format(displayed.xpReward)} XP",
+                onDismiss = onDismiss,
+                emblem = {
+                    PromiseStickerIcon(icon = StickerIcon.Sun, accentColor = colors.mint, size = 62.dp)
+                },
+            )
+        }
+
         is PromiseCelebrationEvent.WeeklyChestOpened -> {
             when (val reward = displayed.reward) {
                 is ChestReward.XpBonus -> {
@@ -1070,17 +1165,28 @@ private fun GlobalCelebrationHost(
     }
 }
 
+private val REMINDER_HOUR_OPTIONS: List<Int> = listOf(20, 21, 22, 23)
+
 @Composable
 private fun SettingsScreen(
     state: AppShellUiState,
+    effectiveProfileName: String,
     onBack: () -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onToggleSounds: (Boolean) -> Unit,
+    onSaveDisplayName: (String) -> Unit,
+    onUpdateFlameReminder: (Boolean, Int) -> Unit,
+    onExportBackup: (Context, Uri) -> Unit,
+    onImportBackup: (Context, Uri, Boolean) -> Unit,
+    onUnlockQaLab: () -> Unit,
     onToggleTestMode: (Boolean) -> Unit,
     onOpenTestLab: () -> Unit,
     onSyncNow: () -> Unit,
     onSignIn: (Context) -> Unit,
     onSignOut: () -> Unit,
+    onResolveAccountSwitchReplace: () -> Unit,
+    onResolveAccountSwitchMerge: () -> Unit,
+    onCancelAccountSwitch: () -> Unit,
     onDismissAuthMessage: () -> Unit,
 ) {
     val colors = PromiseTheme.colors
@@ -1088,9 +1194,47 @@ private fun SettingsScreen(
     val context = LocalContext.current
     val scrollState = rememberScrollState()
     var showSignOutConfirm by remember { mutableStateOf(false) }
+    var showDisplayNameSheet by remember { mutableStateOf(false) }
+    var draftDisplayName by remember { mutableStateOf(state.localSettings.localDisplayName) }
+    var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
+    var versionTapCount by remember { mutableIntStateOf(0) }
+    var lastVersionTapMs by remember { mutableLongStateOf(0L) }
 
-    BackHandler(enabled = showSignOutConfirm) {
-        showSignOutConfirm = false
+    val showQaSection = BuildConfig.DEBUG || state.localSettings.qaLabUnlocked || state.testMode.testModeEnabled
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            onExportBackup(context, uri)
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            pendingRestoreUri = uri
+        }
+    }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            onUpdateFlameReminder(true, state.localSettings.flameReminderHour)
+        }
+    }
+
+    BackHandler(
+        enabled = showSignOutConfirm || showDisplayNameSheet || pendingRestoreUri != null || state.pendingAccountSwitch != null,
+    ) {
+        when {
+            state.pendingAccountSwitch != null -> onCancelAccountSwitch()
+            pendingRestoreUri != null -> pendingRestoreUri = null
+            showDisplayNameSheet -> showDisplayNameSheet = false
+            showSignOutConfirm -> showSignOutConfirm = false
+        }
     }
 
     LaunchedEffect(state.authMessage) {
@@ -1100,175 +1244,327 @@ private fun SettingsScreen(
         }
     }
 
-    val syncSubtitle = when (val auth = state.authState) {
-        is AuthState.Unavailable -> "Saved on this device"
-        AuthState.SignedOut -> "Saved on this device · Sign in to back up"
-        is AuthState.SignedIn -> when (val sync = state.syncStatus) {
+    val syncSubtitle = when {
+        state.testMode.testModeEnabled -> "Paused while Test Mode is active"
+        state.authState is AuthState.Unavailable -> "Saved on this device"
+        state.authState is AuthState.SignedOut -> "Saved on this device · Sign in to back up"
+        state.authState is AuthState.SignedIn -> when (val sync = state.syncStatus) {
             SyncStatus.Syncing -> "Backing up..."
-            is SyncStatus.Idle -> "Backed up · ${auth.user.email ?: "Signed in"}"
+            is SyncStatus.Idle -> "Backed up · ${state.authState.user.email ?: "Signed in"}"
             is SyncStatus.OfflinePending -> "${sync.pendingCount} changes pending"
             is SyncStatus.Error -> "Retrying · ${sync.pendingCount} pending"
-            SyncStatus.LocalOnly -> "Signed in · ${auth.user.email ?: "Ready"}"
+            SyncStatus.LocalOnly -> "Signed in · ${state.authState.user.email ?: "Ready"}"
         }
+
+        else -> "Saved on this device"
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             PromiseTopBar(
                 title = "Settings",
                 onBack = onBack,
             )
 
-            Box(modifier = Modifier.weight(1f)) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.TopCenter,
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(scrollState)
-                        .padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp),
+                        .verticalScroll(scrollState),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    PromisePromoCard(contentPadding = PaddingValues(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.violetDeepTrack),
-                                contentAlignment = Alignment.Center,
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = PromiseLayout.maxContentWidth)
+                            .padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp),
+                    ) {
+                        PromisePromoCard(contentPadding = PaddingValues(16.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
-                                PromiseMinimalIcon(
-                                    icon = MinimalIcon.Cloud,
-                                    tint = colors.violetIcon,
-                                    size = 24.dp,
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.violetDeepTrack),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    PromiseMinimalIcon(
+                                        icon = MinimalIcon.Cloud,
+                                        tint = colors.violetIcon,
+                                        size = 24.dp,
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    PromiseText(text = "Cloud backup", style = type.title)
+                                    PromiseText(
+                                        text = syncSubtitle,
+                                        style = type.body,
+                                        color = colors.textSecondary,
+                                    )
+                                }
+                                PromiseSecondaryButton(
+                                    text = if (state.syncStatus is SyncStatus.Syncing) "..." else "Sync",
+                                    onClick = onSyncNow,
                                 )
                             }
-                            Column(modifier = Modifier.weight(1f)) {
-                                PromiseText(text = "Cloud backup", style = type.title)
+                        }
+
+                        Spacer(Modifier.height(PromiseLayout.sectionGap))
+                        PromiseSectionHeader(title = "Account & Profile")
+                        Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+                        val accountClick: () -> Unit = when (state.authState) {
+                            is AuthState.SignedIn -> ({ showSignOutConfirm = true })
+                            AuthState.SignedOut -> ({ onSignIn(context) })
+                            is AuthState.Unavailable -> onSyncNow
+                        }
+                        PromiseOutlinedCard(onClick = accountClick) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                PromiseMinimalIcon(icon = MinimalIcon.User, size = 24.dp)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    val user = (state.authState as? AuthState.SignedIn)?.user
+                                    PromiseText(
+                                        text = user?.displayName ?: "Google account",
+                                        style = type.title,
+                                    )
+                                    PromiseText(
+                                        text = when (state.authState) {
+                                            is AuthState.SignedIn -> user?.email ?: "Signed in"
+                                            AuthState.SignedOut -> "Sign in with Google"
+                                            is AuthState.Unavailable -> "Cloud backup unavailable"
+                                        },
+                                        style = type.body,
+                                        color = colors.textSecondary,
+                                    )
+                                }
+                                PromiseMinimalIcon(icon = MinimalIcon.ChevronRight, tint = colors.textSecondary, size = 20.dp)
+                            }
+                        }
+
+                        Spacer(Modifier.height(PromiseLayout.cardGap))
+                        PromiseOutlinedCard(
+                            onClick = {
+                                draftDisplayName = state.localSettings.localDisplayName.ifBlank { effectiveProfileName }
+                                showDisplayNameSheet = true
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                PromiseMinimalIcon(icon = MinimalIcon.Pencil, size = 22.dp)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    PromiseText(text = "Display name", style = type.title)
+                                    PromiseText(
+                                        text = effectiveProfileName,
+                                        style = type.body,
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                PromiseMinimalIcon(icon = MinimalIcon.ChevronRight, tint = colors.textSecondary, size = 20.dp)
+                            }
+                        }
+
+                        Spacer(Modifier.height(PromiseLayout.sectionGap))
+                        PromiseSectionHeader(title = "Local Backup")
+                        Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+                        PromiseInfoRow(contentPadding = PaddingValues(16.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 PromiseText(
-                                    text = syncSubtitle,
+                                    text = "Export or restore your full Promise workspace as a portable JSON file — works 100% offline.",
                                     style = type.body,
                                     color = colors.textSecondary,
                                 )
-                            }
-                            PromiseSecondaryButton(
-                                text = if (state.syncStatus is SyncStatus.Syncing) "..." else "Sync",
-                                onClick = onSyncNow,
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(PromiseLayout.sectionGap))
-                    PromiseSectionHeader(title = "Account")
-                    Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
-                    val accountClick: () -> Unit = when (state.authState) {
-                        is AuthState.SignedIn -> ({ showSignOutConfirm = true })
-                        AuthState.SignedOut -> ({ onSignIn(context) })
-                        is AuthState.Unavailable -> onSyncNow
-                    }
-                    PromiseOutlinedCard(onClick = accountClick) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            PromiseMinimalIcon(icon = MinimalIcon.User, size = 24.dp)
-                            Column(modifier = Modifier.weight(1f)) {
-                                val user = (state.authState as? AuthState.SignedIn)?.user
-                                PromiseText(
-                                    text = user?.displayName ?: "Google account",
-                                    style = type.title,
-                                )
-                                PromiseText(
-                                    text = when (state.authState) {
-                                        is AuthState.SignedIn -> user?.email ?: "Signed in"
-                                        AuthState.SignedOut -> "Sign in with Google"
-                                        is AuthState.Unavailable -> "Cloud backup unavailable"
-                                    },
-                                    style = type.body,
-                                    color = colors.textSecondary,
-                                )
-                            }
-                            PromiseMinimalIcon(icon = MinimalIcon.ChevronRight, tint = colors.textSecondary, size = 20.dp)
-                        }
-                    }
-
-                    Spacer(Modifier.height(PromiseLayout.sectionGap))
-                    PromiseSectionHeader(title = "Preferences")
-                    Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
-                    SettingToggleCard(
-                        icon = MinimalIcon.Haptic,
-                        title = "Haptic feedback",
-                        checked = state.preferences.hapticFeedbackEnabled,
-                        onCheckedChange = onToggleHaptics,
-                    )
-                    Spacer(Modifier.height(PromiseLayout.cardGap))
-                    val soundPlayer = PromiseTheme.soundPlayer
-                    SettingToggleCard(
-                        icon = MinimalIcon.Volume,
-                        title = "Sound effects",
-                        checked = state.preferences.soundEffectsEnabled,
-                        onCheckedChange = { enabled ->
-                            onToggleSounds(enabled)
-                            if (enabled) {
-                                soundPlayer.play(PromiseSoundCue.TASK_COMPLETE)
-                            }
-                        },
-                    )
-
-                    Spacer(Modifier.height(PromiseLayout.sectionGap))
-                    PromiseSectionHeader(title = "QA & Testing")
-                    Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
-                    SettingToggleCard(
-                        icon = MinimalIcon.Swap,
-                        title = "Test mode",
-                        checked = state.testMode.testModeEnabled,
-                        onCheckedChange = onToggleTestMode,
-                    )
-
-                    AnimatedVisibility(visible = state.testMode.testModeEnabled) {
-                        Column {
-                            Spacer(Modifier.height(PromiseLayout.cardGap))
-                            val offsetText = when {
-                                state.testMode.dayOffsetDays > 0 -> "Clock +${state.testMode.dayOffsetDays}d"
-                                state.testMode.dayOffsetDays < 0 -> "Clock ${state.testMode.dayOffsetDays}d"
-                                else -> "Live clock"
-                            }
-                            PromisePromoCard(
-                                onClick = onOpenTestLab,
-                                contentPadding = PaddingValues(16.dp),
-                            ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    PromiseStickerIcon(
-                                        icon = StickerIcon.Flask,
-                                        accentColor = colors.mint,
-                                        size = 38.dp,
+                                    PromiseSecondaryButton(
+                                        text = if (state.isBackupBusy) "Working..." else "Export JSON",
+                                        enabled = !state.isBackupBusy,
+                                        onClick = {
+                                            exportLauncher.launch("promise-backup-${LocalDate.now()}.json")
+                                        },
+                                        modifier = Modifier.weight(1f),
                                     )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        PromiseText(text = "Open QA Lab", style = type.title)
-                                        PromiseText(
-                                            text = offsetText,
-                                            style = type.body,
-                                            color = colors.textSecondary,
-                                        )
-                                    }
-                                    PromiseMinimalIcon(
-                                        icon = MinimalIcon.ChevronRight,
-                                        tint = colors.textSecondary,
-                                        size = 20.dp,
+                                    PromiseSecondaryButton(
+                                        text = "Restore JSON",
+                                        enabled = !state.isBackupBusy,
+                                        onClick = {
+                                            importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                        },
+                                        modifier = Modifier.weight(1f),
                                     )
                                 }
                             }
                         }
-                    }
 
-                    Spacer(Modifier.height(32.dp))
+                        Spacer(Modifier.height(PromiseLayout.sectionGap))
+                        PromiseSectionHeader(title = "Preferences")
+                        Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+                        SettingToggleCard(
+                            icon = MinimalIcon.Haptic,
+                            title = "Haptic feedback",
+                            checked = state.preferences.hapticFeedbackEnabled,
+                            onCheckedChange = onToggleHaptics,
+                        )
+                        Spacer(Modifier.height(PromiseLayout.cardGap))
+                        val soundPlayer = PromiseTheme.soundPlayer
+                        SettingToggleCard(
+                            icon = MinimalIcon.Volume,
+                            title = "Sound effects",
+                            checked = state.preferences.soundEffectsEnabled,
+                            onCheckedChange = { enabled ->
+                                onToggleSounds(enabled)
+                                if (enabled) {
+                                    soundPlayer.play(PromiseSoundCue.TASK_COMPLETE)
+                                }
+                            },
+                        )
+                        Spacer(Modifier.height(PromiseLayout.cardGap))
+                        SettingToggleCard(
+                            icon = MinimalIcon.Bell,
+                            title = "Gentle flame reminder",
+                            subtitle = "Only if today's flame isn't lit yet",
+                            checked = state.localSettings.flameReminderEnabled,
+                            onCheckedChange = { enabled ->
+                                if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.POST_NOTIFICATIONS,
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        onUpdateFlameReminder(true, state.localSettings.flameReminderHour)
+                                    } else {
+                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                } else {
+                                    onUpdateFlameReminder(enabled, state.localSettings.flameReminderHour)
+                                }
+                            },
+                        )
+                        AnimatedVisibility(visible = state.localSettings.flameReminderEnabled) {
+                            Column(modifier = Modifier.padding(top = 10.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    REMINDER_HOUR_OPTIONS.forEach { hour ->
+                                        val label = String.format(Locale.US, "%02d:00", hour)
+                                        PromiseOptionPill(
+                                            label = label,
+                                            selected = state.localSettings.flameReminderHour == hour,
+                                            onClick = { onUpdateFlameReminder(true, hour) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (showQaSection) {
+                            Spacer(Modifier.height(PromiseLayout.sectionGap))
+                            PromiseSectionHeader(title = "QA & Testing")
+                            Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+                            SettingToggleCard(
+                                icon = MinimalIcon.Swap,
+                                title = "Test mode",
+                                subtitle = "Pauses cloud sync while active",
+                                checked = state.testMode.testModeEnabled,
+                                onCheckedChange = onToggleTestMode,
+                            )
+
+                            AnimatedVisibility(visible = state.testMode.testModeEnabled) {
+                                Column {
+                                    Spacer(Modifier.height(PromiseLayout.cardGap))
+                                    val offsetText = when {
+                                        state.testMode.dayOffsetDays > 0 -> "Clock +${state.testMode.dayOffsetDays}d"
+                                        state.testMode.dayOffsetDays < 0 -> "Clock ${state.testMode.dayOffsetDays}d"
+                                        else -> "Live clock"
+                                    }
+                                    PromisePromoCard(
+                                        onClick = onOpenTestLab,
+                                        contentPadding = PaddingValues(16.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                        ) {
+                                            PromiseStickerIcon(
+                                                icon = StickerIcon.Flask,
+                                                accentColor = colors.mint,
+                                                size = 38.dp,
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                PromiseText(text = "Open QA Lab", style = type.title)
+                                                PromiseText(
+                                                    text = offsetText,
+                                                    style = type.body,
+                                                    color = colors.textSecondary,
+                                                )
+                                            }
+                                            PromiseMinimalIcon(
+                                                icon = MinimalIcon.ChevronRight,
+                                                tint = colors.textSecondary,
+                                                size = 20.dp,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(28.dp))
+                        val footerInteraction = remember { MutableInteractionSource() }
+                        PromiseText(
+                            text = "Promise v${BuildConfig.VERSION_NAME}",
+                            style = type.meta.copy(textAlign = TextAlign.Center),
+                            color = colors.textTertiary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(
+                                    interactionSource = footerInteraction,
+                                    indication = null,
+                                ) {
+                                    if (!showQaSection) {
+                                        val now = SystemClock.elapsedRealtime()
+                                        versionTapCount = if (now - lastVersionTapMs <= 3_000L) {
+                                            versionTapCount + 1
+                                        } else {
+                                            1
+                                        }
+                                        lastVersionTapMs = now
+                                        if (versionTapCount >= 5) {
+                                            versionTapCount = 0
+                                            onUnlockQaLab()
+                                        }
+                                    }
+                                }
+                                .padding(vertical = 10.dp),
+                        )
+
+                        Spacer(Modifier.height(24.dp))
+                    }
                 }
 
                 PromiseBottomScrollFade(
@@ -1290,6 +1586,99 @@ private fun SettingsScreen(
             )
         }
 
+        // Display name edit sheet
+        PromiseSheetModal(
+            visible = showDisplayNameSheet,
+            onDismiss = { showDisplayNameSheet = false },
+        ) {
+            PromiseSheetHeader(
+                title = "Display Name",
+                onClose = { showDisplayNameSheet = false },
+            )
+            Spacer(Modifier.height(14.dp))
+            PromiseTextField(
+                value = draftDisplayName,
+                onValueChange = { draftDisplayName = it },
+                placeholder = "Your name (leave empty for default)",
+                onImeAction = {
+                    onSaveDisplayName(draftDisplayName)
+                    showDisplayNameSheet = false
+                },
+            )
+            Spacer(Modifier.height(18.dp))
+            PromisePrimaryButton(
+                text = "Save Name",
+                onClick = {
+                    onSaveDisplayName(draftDisplayName)
+                    showDisplayNameSheet = false
+                },
+            )
+        }
+
+        // Restore JSON Backup mode sheet (Merge vs Replace)
+        PromiseSheetModal(
+            visible = pendingRestoreUri != null,
+            onDismiss = { pendingRestoreUri = null },
+        ) {
+            val uri = pendingRestoreUri
+            PromiseSheetHeader(
+                title = "Restore Backup",
+                onClose = { pendingRestoreUri = null },
+            )
+            Spacer(Modifier.height(10.dp))
+            PromiseText(
+                text = "Merge keeps newer local items and unions XP events. Replace clears this device first before restoring the file.",
+                style = type.body,
+                color = colors.textSecondary,
+            )
+            Spacer(Modifier.height(20.dp))
+            PromisePrimaryButton(
+                text = "Merge into Device",
+                onClick = {
+                    if (uri != null) onImportBackup(context, uri, false)
+                    pendingRestoreUri = null
+                },
+            )
+            Spacer(Modifier.height(10.dp))
+            PromiseDestructiveButton(
+                text = "Replace Local Data",
+                onClick = {
+                    if (uri != null) onImportBackup(context, uri, true)
+                    pendingRestoreUri = null
+                },
+            )
+        }
+
+        // Account-Switch Confirmation Sheet
+        val pendingSwitch = state.pendingAccountSwitch
+        PromiseSheetModal(
+            visible = pendingSwitch != null,
+            onDismiss = onCancelAccountSwitch,
+        ) {
+            PromiseSheetHeader(
+                title = "Switch Google Account?",
+                onClose = onCancelAccountSwitch,
+            )
+            Spacer(Modifier.height(10.dp))
+            PromiseText(
+                text = "Signed in as ${pendingSwitch?.email ?: pendingSwitch?.displayName ?: "a different account"}. Choose what to do with data currently on this device:",
+                style = type.body,
+                color = colors.textSecondary,
+            )
+            Spacer(Modifier.height(20.dp))
+            PromisePrimaryButton(
+                text = "Replace with Cloud Data",
+                onClick = onResolveAccountSwitchReplace,
+            )
+            Spacer(Modifier.height(10.dp))
+            PromiseSecondaryButton(
+                text = "Merge Local Data into Account",
+                onClick = onResolveAccountSwitchMerge,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        // Sign-Out Confirmation Sheet
         PromiseSheetModal(
             visible = showSignOutConfirm,
             onDismiss = { showSignOutConfirm = false },
@@ -1332,7 +1721,10 @@ private fun SettingToggleCard(
     title: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    subtitle: String? = null,
 ) {
+    val colors = PromiseTheme.colors
+    val type = PromiseTheme.typography
     PromiseOutlinedCard(onClick = { onCheckedChange(!checked) }) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1340,7 +1732,16 @@ private fun SettingToggleCard(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             PromiseMinimalIcon(icon = icon, size = 24.dp)
-            PromiseText(text = title, style = PromiseTheme.typography.title, modifier = Modifier.weight(1f))
+            Column(modifier = Modifier.weight(1f)) {
+                PromiseText(text = title, style = type.title)
+                if (subtitle != null) {
+                    PromiseText(
+                        text = subtitle,
+                        style = type.body,
+                        color = colors.textSecondary,
+                    )
+                }
+            }
             PromiseSwitch(checked = checked, onCheckedChange = onCheckedChange)
         }
     }

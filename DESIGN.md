@@ -9,7 +9,7 @@ colors:
   paper: "#F4F2FF"            # primary text, primary pill button fill, active nav icon, switch-on track
   paper-ledge: "#DDDBE6"      # bottom ledge under #F4F2FF primary pill buttons
   text-secondary: "#A09FB1"   # subtitles, section labels, quiet row metadata
-  text-tertiary: "#646672"    # completed/disabled text, Settings category overlines
+  text-tertiary: "#7D8091"    # completed/disabled text, Settings category overlines (~5:1 WCAG AA contrast)
   icon-inactive: "#4F515E"    # inactive bottom-nav icons, outer wheel numbers
   violet: "#9178E6"           # primary brand accent: progress fill, right-side check rings, count dots
   violet-deep: "#1E174B"      # sole tinted banner surface (e.g. Awaiting Score / Weekly Chest ready)
@@ -141,7 +141,7 @@ Dark-only. One deep ink canvas, one raised slate structural tone, and crisp pape
 - **Paper** (`#F4F2FF`): primary text, primary bottom pill button, active nav icon, and `ON` switch track.
 - **Paper Ledge** (`#DDDBE6`): `4.5dp` tapered bottom ledge on `#F4F2FF` primary buttons.
 - **Text Secondary** (`#A09FB1`): subtitles, section headers, and quiet right-aligned row stats.
-- **Text Tertiary** (`#646672`): completed/disabled row text and Settings uppercase overlines.
+- **Text Tertiary** (`#7D8091`): completed/disabled row text and Settings uppercase overlines (~5:1 daylight contrast on `#090B18`).
 - **Icon Inactive** (`#4F515E`): unselected bottom-nav icons and distant wheel numbers.
 
 ### Accents
@@ -150,7 +150,7 @@ Dark-only. One deep ink canvas, one raised slate structural tone, and crisp pape
 - **XP Blue** (`#5FA0FE`), **Streak Orange** (`#FC7D5A`), **Mint** (`#0FB380`), **Mint Soft** (`#75E3BE`), **Rose** (`#FF6A6B`), **Sun** (`#F3B440`), **Bubblegum** (`#FFBAE6`), **Sky** (`#B5D1FF`).
 
 ### Named Rules
-**The Zero-Tonal-Pill Rule.** Never place colored text inside a translucent dark-tinted pill (`rgba(accent, 0.15)`). Chips are always solid `#222430` with a colored duotone icon and `#F4F2FF` label; status callouts sit directly on `#090B18` without a container; subject/book blocks use 100% solid vibrant fills (`#75E3BE`, `#5FA0FE`, `#FC7D5A`) with `#090B18` text.
+**The Zero-Tonal-Pill Rule (with Hero Aura Exception).** Never place colored text inside a translucent dark-tinted pill on standard list/card screens (`rgba(accent, 0.15)`). Chips and section-header actions are always solid `#222430` (`Slate Raised`) with `#F4F2FF` or status-accent labels; subject/book blocks use 100% solid vibrant fills (`#75E3BE`, `#5FA0FE`, `#FC7D5A`) with `#090B18` text. **Sole documented exception — Hero Aura Pill:** the centered `RankStatusPill` beneath the sculpted rank crest in `Progress` may use a rank-tinted translucent halo (`18%` ambient fill + `42%` accent rim) to harmonize with the full-bleed radial rank glow.
 
 **The Quiet Metadata Rule.** Subtitles and right-aligned XP/progress numbers use `#A09FB1` (`Figtree` 400/500), never multi-colored inline spans on every row.
 
@@ -161,7 +161,7 @@ A strict two-family pairing with clear weight contrast:
 
 ### Hierarchy (Strict Visual Ladder)
 - **Display** (`Bricolage Grotesque` 800, `30sp`, lh `1.12`, `-0.025em`): screen hero titles (*Study*, *Projects*, profile name).
-- **Section Title** (`Bricolage Grotesque` 700, `21sp`, `#F4F2FF` Paper, lh `1.18`, `-0.015em`): all primary section headings (*Routines*, *Signal*, *Noise*, *Exams*, *Homework*, *Active*, *Rank*, *Achievements*, *Weekly Quests*, *Weekly Reward*) paired with compact white tactile pill actions (`PromiseCompactPrimaryButton`).
+- **Section Title** (`Bricolage Grotesque` 700, `21sp`, `#F4F2FF` Paper, lh `1.18`, `-0.015em`): all primary section headings (*Routines*, *Signal*, *Noise*, *Exams*, *Homework*, *Active*, *Rank*, *Achievements*, *Weekly Quests*, *Weekly Reward*) paired with calm `Slate Raised` (`#222430`) tactile pill actions (`PromiseCompactPrimaryButton`), keeping pure Paper white `#F4F2FF` exclusive to the single bottom hero CTA.
 - **Headline** (`Bricolage Grotesque` 700, `20sp`, lh `1.20`, `-0.015em`): hero card headers (*12-Day Streak*, *Rank 4 · Striker*).
 - **Button & Stat** (`Bricolage Grotesque` 700, `18.5sp`, lh `1.0`, `-0.01em`): primary paper pill button label and top-bar counters (`1,240`, `12`, `2`).
 - **Card Title** (`Bricolage Grotesque` 600, `16.5sp`, lh `1.25`, `-0.01em`): top-bar centered screen title (*Settings*) and every card/row title (*Finish pitch deck v2*, *Cell Biology*), always clearly subordinate to `Section Title` (`21sp`).

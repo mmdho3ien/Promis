@@ -15,16 +15,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -163,10 +167,14 @@ private fun ProjectsHubContent(
     val type = PromiseTheme.typography
     val scrollState = rememberScrollState()
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .widthIn(max = PromiseLayout.maxContentWidth)
                 .height(PromiseLayout.topBarHeight)
                 .padding(horizontal = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -181,6 +189,7 @@ private fun ProjectsHubContent(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .widthIn(max = PromiseLayout.maxContentWidth)
                     .padding(horizontal = 28.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -200,53 +209,65 @@ private fun ProjectsHubContent(
             val active = state.activeProjects
             val cleared = state.clearedProjects
 
-            Box(modifier = Modifier.weight(1f)) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.TopCenter,
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(scrollState)
-                        .padding(horizontal = PromiseLayout.screenMargin, vertical = 10.dp),
+                        .verticalScroll(scrollState),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    if (active.isNotEmpty()) {
-                        PromiseSectionHeader(
-                            title = "Active",
-                            countLabel = "${active.size}",
-                        )
-                        Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
-                        Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
-                            active.forEach { item ->
-                                ProjectSummaryCard(
-                                    item = item,
-                                    logicalDate = state.logicalDate,
-                                    onClick = { onIntent(ProjectsIntent.OpenProjectDetail(item.project.id)) },
-                                    onLongClick = { onIntent(ProjectsIntent.OpenEditProject(item.project.id)) },
-                                )
-                            }
-                        }
-                    }
-
-                    if (cleared.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = PromiseLayout.maxContentWidth)
+                            .padding(horizontal = PromiseLayout.screenMargin, vertical = 10.dp),
+                    ) {
                         if (active.isNotEmpty()) {
-                            Spacer(Modifier.height(PromiseLayout.sectionGap))
-                        }
-                        PromiseSectionHeader(
-                            title = "Cleared",
-                            countLabel = "${cleared.size}",
-                        )
-                        Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
-                        Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
-                            cleared.forEach { item ->
-                                ProjectSummaryCard(
-                                    item = item,
-                                    logicalDate = state.logicalDate,
-                                    onClick = { onIntent(ProjectsIntent.OpenProjectDetail(item.project.id)) },
-                                    onLongClick = { onIntent(ProjectsIntent.OpenEditProject(item.project.id)) },
-                                )
+                            PromiseSectionHeader(
+                                title = "Active",
+                                countLabel = "${active.size}",
+                            )
+                            Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+                            Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
+                                active.forEach { item ->
+                                    ProjectSummaryCard(
+                                        item = item,
+                                        logicalDate = state.logicalDate,
+                                        onClick = { onIntent(ProjectsIntent.OpenProjectDetail(item.project.id)) },
+                                        onLongClick = { onIntent(ProjectsIntent.OpenEditProject(item.project.id)) },
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    Spacer(Modifier.height(24.dp))
+                        if (cleared.isNotEmpty()) {
+                            if (active.isNotEmpty()) {
+                                Spacer(Modifier.height(PromiseLayout.sectionGap))
+                            }
+                            PromiseSectionHeader(
+                                title = "Cleared",
+                                countLabel = "${cleared.size}",
+                            )
+                            Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+                            Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
+                                cleared.forEach { item ->
+                                    ProjectSummaryCard(
+                                        item = item,
+                                        logicalDate = state.logicalDate,
+                                        onClick = { onIntent(ProjectsIntent.OpenProjectDetail(item.project.id)) },
+                                        onLongClick = { onIntent(ProjectsIntent.OpenEditProject(item.project.id)) },
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(24.dp))
+                    }
                 }
 
                 PromiseBottomScrollFade(
@@ -257,7 +278,12 @@ private fun ProjectsHubContent(
         }
 
         // Floating primary CTA on #090B18 (zero divider lines)
-        Column(modifier = Modifier.padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = PromiseLayout.maxContentWidth)
+                .padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp),
+        ) {
             PromisePrimaryButton(
                 text = "New Project",
                 onClick = { onIntent(ProjectsIntent.OpenCreateProject) },
@@ -363,6 +389,7 @@ private fun ProjectDetailContent(
 ) {
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
+    val density = LocalDensity.current
     val scrollState = rememberScrollState()
     val project = item.project
     val accent = Color(project.colorHex)
@@ -372,15 +399,27 @@ private fun ProjectDetailContent(
     val deadline = project.deadlineDate
     val isOverdue = deadline != null && deadline.isBefore(logicalDate) && isIncomplete
 
+    val fadeStartPx = with(density) { 68.dp.toPx() }
+    val fadeRangePx = with(density) { 56.dp.toPx() }.coerceAtLeast(1f)
+    val headerTitleAlpha by remember(scrollState, fadeStartPx, fadeRangePx) {
+        derivedStateOf {
+            ((scrollState.value - fadeStartPx) / fadeRangePx).coerceIn(0f, 1f)
+        }
+    }
+
     val heroSubtitle = when {
         item.totalCount == 0 -> "No tasks yet"
         project.clearBonusAwarded -> "${item.completedCount} of ${item.totalCount} tasks done · Cleared"
         else -> "${item.completedCount} of ${item.totalCount} tasks done"
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         PromiseTopBar(
-            title = "Projects",
+            title = project.name,
+            titleAlpha = headerTitleAlpha,
             onBack = { onIntent(ProjectsIntent.ReturnToHub) },
             backContentDescription = "Back to projects",
             trailingSlot = {
@@ -402,129 +441,141 @@ private fun ProjectDetailContent(
             },
         )
 
-        Box(modifier = Modifier.weight(1f)) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .verticalScroll(scrollState)
-                    .padding(horizontal = PromiseLayout.screenMargin, vertical = 6.dp),
+                    .verticalScroll(scrollState),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // Centered Hero matching Style Board 03 · Projects (Detail View)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 10.dp, bottom = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                        .widthIn(max = PromiseLayout.maxContentWidth)
+                        .padding(horizontal = PromiseLayout.screenMargin, vertical = 6.dp),
                 ) {
-                    PromiseStickerIcon(
-                        icon = if (project.clearBonusAwarded) StickerIcon.Trophy else StickerIcon.Rocket,
-                        accentColor = if (project.clearBonusAwarded) colors.sun else accent,
-                        size = 52.dp,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    PromiseText(
-                        text = project.name,
-                        style = type.display.copy(textAlign = TextAlign.Center),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    PromiseText(
-                        text = heroSubtitle,
-                        style = type.body.copy(textAlign = TextAlign.Center),
-                        color = colors.textSecondary,
-                    )
-                    if (deadline != null) {
+                    // Centered Hero matching Style Board 03 · Projects (Detail View)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp, bottom = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        PromiseStickerIcon(
+                            icon = if (project.clearBonusAwarded) StickerIcon.Trophy else StickerIcon.Rocket,
+                            accentColor = if (project.clearBonusAwarded) colors.sun else accent,
+                            size = 52.dp,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        PromiseText(
+                            text = project.name,
+                            style = type.display.copy(textAlign = TextAlign.Center),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         Spacer(Modifier.height(4.dp))
                         PromiseText(
-                            text = if (isOverdue) {
-                                "Overdue · ${deadline.format(PROJECT_DATE_FORMAT)}"
-                            } else {
-                                "Due ${deadline.format(PROJECT_DATE_FORMAT)}"
-                            },
-                            style = type.meta,
-                            color = if (isOverdue) colors.rose else colors.textSecondary,
+                            text = heroSubtitle,
+                            style = type.body.copy(textAlign = TextAlign.Center),
+                            color = colors.textSecondary,
                         )
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    PromiseProgressBar(
-                        progress = item.completionFraction,
-                        fillColor = accent,
-                        height = 8.dp,
-                        modifier = Modifier.fillMaxWidth(0.62f),
-                    )
-                }
-
-                if (item.tasks.isEmpty()) {
-                    Spacer(Modifier.height(PromiseLayout.sectionGap))
-                    PromiseOutlinedCard(
-                        onClick = { onIntent(ProjectsIntent.OpenAddTask(project.id)) },
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            PromiseStickerIcon(
-                                icon = StickerIcon.Bolt,
-                                accentColor = colors.streakOrange,
-                                size = 30.dp,
-                            )
+                        if (deadline != null) {
+                            Spacer(Modifier.height(4.dp))
                             PromiseText(
-                                text = "Add your first task",
-                                style = type.title,
-                                color = colors.textSecondary,
-                                modifier = Modifier.weight(1f),
-                            )
-                            PromiseMinimalIcon(
-                                icon = MinimalIcon.Plus,
-                                tint = colors.textSecondary,
-                                size = 20.dp,
+                                text = if (isOverdue) {
+                                    "Overdue · ${deadline.format(PROJECT_DATE_FORMAT)}"
+                                } else {
+                                    "Due ${deadline.format(PROJECT_DATE_FORMAT)}"
+                                },
+                                style = type.meta,
+                                color = if (isOverdue) colors.rose else colors.textSecondary,
                             )
                         }
-                    }
-                } else {
-                    if (signalTasks.isNotEmpty()) {
-                        Spacer(Modifier.height(PromiseLayout.sectionGap))
-                        PromiseSectionHeader(
-                            title = "Signal",
-                            countLabel = "${signalTasks.size}",
+                        Spacer(Modifier.height(14.dp))
+                        PromiseProgressBar(
+                            progress = item.completionFraction,
+                            fillColor = accent,
+                            height = 8.dp,
+                            modifier = Modifier.fillMaxWidth(0.62f),
                         )
-                        Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
-                        Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
-                            signalTasks.forEach { task ->
-                                ProjectTaskRowCard(
-                                    task = task,
-                                    logicalDate = logicalDate,
-                                    onToggle = { onIntent(ProjectsIntent.ToggleTaskCompletion(task.id)) },
-                                    onLongPress = { onIntent(ProjectsIntent.OpenTaskActions(task)) },
+                    }
+
+                    if (item.tasks.isEmpty()) {
+                        Spacer(Modifier.height(PromiseLayout.sectionGap))
+                        PromiseOutlinedCard(
+                            onClick = { onIntent(ProjectsIntent.OpenAddTask(project.id)) },
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                PromiseStickerIcon(
+                                    icon = StickerIcon.Bolt,
+                                    accentColor = colors.streakOrange,
+                                    size = 30.dp,
                                 )
+                                PromiseText(
+                                    text = "Add your first task",
+                                    style = type.title,
+                                    color = colors.textSecondary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                PromiseMinimalIcon(
+                                    icon = MinimalIcon.Plus,
+                                    tint = colors.textSecondary,
+                                    size = 20.dp,
+                                )
+                            }
+                        }
+                    } else {
+                        if (signalTasks.isNotEmpty()) {
+                            Spacer(Modifier.height(PromiseLayout.sectionGap))
+                            PromiseSectionHeader(
+                                title = "Signal",
+                                countLabel = "${signalTasks.size}",
+                            )
+                            Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+                            Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
+                                signalTasks.forEach { task ->
+                                    ProjectTaskRowCard(
+                                        task = task,
+                                        logicalDate = logicalDate,
+                                        onToggle = { onIntent(ProjectsIntent.ToggleTaskCompletion(task.id)) },
+                                        onOpenActions = { onIntent(ProjectsIntent.OpenTaskActions(task)) },
+                                    )
+                                }
+                            }
+                        }
+
+                        if (noiseTasks.isNotEmpty()) {
+                            Spacer(Modifier.height(PromiseLayout.sectionGap))
+                            PromiseSectionHeader(
+                                title = "Noise",
+                                countLabel = "${noiseTasks.size}",
+                            )
+                            Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+                            Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
+                                noiseTasks.forEach { task ->
+                                    ProjectTaskRowCard(
+                                        task = task,
+                                        logicalDate = logicalDate,
+                                        onToggle = { onIntent(ProjectsIntent.ToggleTaskCompletion(task.id)) },
+                                        onOpenActions = { onIntent(ProjectsIntent.OpenTaskActions(task)) },
+                                    )
+                                }
                             }
                         }
                     }
 
-                    if (noiseTasks.isNotEmpty()) {
-                        Spacer(Modifier.height(PromiseLayout.sectionGap))
-                        PromiseSectionHeader(
-                            title = "Noise",
-                            countLabel = "${noiseTasks.size}",
-                        )
-                        Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
-                        Column(verticalArrangement = Arrangement.spacedBy(PromiseLayout.cardGap)) {
-                            noiseTasks.forEach { task ->
-                                ProjectTaskRowCard(
-                                    task = task,
-                                    logicalDate = logicalDate,
-                                    onToggle = { onIntent(ProjectsIntent.ToggleTaskCompletion(task.id)) },
-                                    onLongPress = { onIntent(ProjectsIntent.OpenTaskActions(task)) },
-                                )
-                            }
-                        }
-                    }
+                    Spacer(Modifier.height(24.dp))
                 }
-
-                Spacer(Modifier.height(24.dp))
             }
 
             PromiseBottomScrollFade(
@@ -534,7 +585,12 @@ private fun ProjectDetailContent(
         }
 
         // Floating primary CTA on #090B18 (zero divider lines)
-        Column(modifier = Modifier.padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = PromiseLayout.maxContentWidth)
+                .padding(horizontal = PromiseLayout.screenMargin, vertical = 8.dp),
+        ) {
             PromisePrimaryButton(
                 text = "Add Task",
                 onClick = { onIntent(ProjectsIntent.OpenAddTask(project.id)) },
@@ -551,7 +607,7 @@ private fun ProjectTaskRowCard(
     task: ProjectTask,
     logicalDate: LocalDate,
     onToggle: () -> Unit,
-    onLongPress: () -> Unit,
+    onOpenActions: () -> Unit,
 ) {
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
@@ -564,16 +620,11 @@ private fun ProjectTaskRowCard(
         else -> null
     }
 
-    // Strictly One Card, One Thought (DESIGN.md): [Leading Icon] + [Title + optional status] + [Right #9178E6 Ring]
+    // Separate tap zones: card body opens task actions/edit; dedicated 48dp right ring toggles completion
     PromiseOutlinedCard(
-        onClick = {
-            if (!task.isCompleted && soundEnabled) {
-                soundPlayer.play(PromiseSoundCue.TASK_COMPLETE)
-            }
-            onToggle()
-        },
-        onLongClick = onLongPress,
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        onClick = onOpenActions,
+        onLongClick = onOpenActions,
+        contentPadding = PaddingValues(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -613,7 +664,27 @@ private fun ProjectTaskRowCard(
                 }
             }
 
-            PromiseCompletionRing(checked = task.isCompleted)
+            Box(
+                modifier = Modifier
+                    .size(PromiseLayout.minTouch)
+                    .clip(CircleShape)
+                    .semantics {
+                        contentDescription = if (task.isCompleted) {
+                            "Mark ${task.title} incomplete"
+                        } else {
+                            "Complete ${task.title}"
+                        }
+                    }
+                    .clickable(role = Role.Checkbox) {
+                        if (!task.isCompleted && soundEnabled) {
+                            soundPlayer.play(PromiseSoundCue.TASK_COMPLETE)
+                        }
+                        onToggle()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                PromiseCompletionRing(checked = task.isCompleted)
+            }
         }
     }
 }

@@ -1,15 +1,140 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // PRD v1.3 §1: Strict per-user offline-first sync on Firebase Spark free tier.
+    // All synced data lives in 15 allow-listed subcollections under the virtual
+    // container `/users/{userId}` (the parent `/users/{userId}` document itself
+    // is never read or written by the app).
+    //
+    // Allowed Subcollections (matching SyncCollections.ALL_COLLECTIONS):
+    //   - today_tasks
+    //   - projects
+    //   - project_tasks
+    //   - books
+    //   - chapters
+    //   - homeworks
+    //   - exams
+    //   - exam_chapter_progress
+    //   - study_sessions
+    //   - routines
+    //   - routine_day_logs
+    //   - xp_events
+    //   - gamification_state
+    //   - weekly_quest_cycles
+    //   - user_preferences
+    //
+    // Collection Path: /users/{userId}/{collectionName}/{docId}
+    // Document ID: UUID, composite key (`<id>__<idOrDate>`), ISO-8601 date,
+    //              or `"singleton"` (1..128 chars)
+    // Fields (written via SetOptions.merge() by FirestoreSyncRemoteDataSource.pushDocuments):
+    //   - payloadJson: string (required, 1..65536 chars) - JSON-serialized Room entity
+    //   - updatedAtEpochMs: int (required, 0..4102444800000) - client epoch ms for incremental pull & LWW
+    //   - isDeleted: bool (required) - soft-delete tombstone flag (hard deletes are disallowed)
+    //   - schemaVersion: int (required, 1..10) - remote sync envelope schema version
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the caller is authenticated via Firebase Auth.
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated caller owns the `/users/{userId}` namespace.
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Validate that the document contains only allowed fields (prevents schema pollution).
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Validate that the document contains all required fields.
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Validate that a value is a string with length within [minLen, maxLen].
+    function isValidStringLength(value, minLen, maxLen) {
+      return value is string && value.size() >= minLen && value.size() <= maxLen;
+    }
+
+    // Explicit allow-list matching the exact 15 collections in SyncCollections.ALL_COLLECTIONS.
+    function isAllowedSyncCollection(collectionName) {
+      return collectionName in [
+        'today_tasks',
+        'projects',
+        'project_tasks',
+        'books',
+        'chapters',
+        'homeworks',
+        'exams',
+        'exam_chapter_progress',
+        'study_sessions',
+        'routines',
+        'routine_day_logs',
+        'xp_events',
+        'gamification_state',
+        'weekly_quest_cycles',
+        'user_preferences'
+      ];
+    }
+
+    // Bound document ID length to prevent oversized key abuse.
+    function isValidSyncDocumentId(docId) {
+      return isValidStringLength(docId, 1, 128);
+    }
+
+    // Domain validator for synced documents (enforced on BOTH create and update).
+    // Compatible with full-document SetOptions.merge() writes from FirestoreSyncRemoteDataSource.
+    function isValidSyncDocument(data) {
+      let allowedFields = ['payloadJson', 'updatedAtEpochMs', 'isDeleted', 'schemaVersion'];
+      return hasOnlyAllowedFields(data, allowedFields) &&
+             hasRequiredFields(data, allowedFields) &&
+             isValidStringLength(data.payloadJson, 1, 65536) &&
+             data.updatedAtEpochMs is int &&
+             data.updatedAtEpochMs >= 0 &&
+             data.updatedAtEpochMs <= 4102444800000 &&
+             data.isDeleted is bool &&
+             data.schemaVersion is int &&
+             data.schemaVersion >= 1 &&
+             data.schemaVersion <= 10;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
     // PRD v1.3 §1: Strict per-user isolation on Spark free tier.
     match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      // Parent user document is unused; all sync documents live in allow-listed subcollections.
+      allow read, write: if false;
 
-      match /{document=**} {
-        allow read, write: if request.auth != null && request.auth.uid == userId;
+      // Single-level allow-listed sync subcollections only (nested subcollections are denied).
+      match /{collectionName}/{docId} {
+        allow read: if isOwner(userId) && isAllowedSyncCollection(collectionName);
+        allow create: if isOwner(userId) &&
+                         isAllowedSyncCollection(collectionName) &&
+                         isValidSyncDocumentId(docId) &&
+                         isValidSyncDocument(request.resource.data);
+        allow update: if isOwner(userId) &&
+                         isAllowedSyncCollection(collectionName) &&
+                         isValidSyncDocumentId(docId) &&
+                         isValidSyncDocument(request.resource.data);
+        // Offline-first delta sync uses soft-delete tombstones (`isDeleted: true`); deny hard deletes.
+        allow delete: if false;
       }
     }
 
+    // Explicit deny-all fallback outside `/users/{userId}` and for any nested subcollections.
     match /{document=**} {
       allow read, write: if false;
     }

@@ -111,35 +111,50 @@ internal fun ExamDetailScreen(
                 title = exam.title,
                 onBack = { onIntent(StudyIntent.ReturnToHub) },
                 trailingSlot = {
-                    if (confirmDeleteArmed) {
-                        TactileLedgeBox(
-                            fillColor = colors.rose,
-                            ledgeColor = colors.rose.solidBlockLedge(),
-                            cornerRadius = 999.dp,
-                            ledgeHeight = PromiseLedge.compact,
-                            onClick = {
-                                confirmDeleteArmed = false
-                                onIntent(StudyIntent.DeleteExam(exam.id))
-                            },
-                            contentAlignment = Alignment.Center,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        ) {
-                            PromiseText(
-                                text = "Delete?",
-                                style = type.meta,
-                                color = colors.inkNight,
-                                maxLines = 1,
-                            )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (!exam.isArchived && !confirmDeleteArmed) {
+                            Box(
+                                modifier = Modifier
+                                    .size(PromiseLayout.minTouch)
+                                    .semantics { contentDescription = "Edit exam" }
+                                    .clickable(role = Role.Button) {
+                                        onIntent(StudyIntent.OpenEditExam(examWithReadiness))
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                PromiseMinimalIcon(icon = MinimalIcon.Pencil, tint = colors.paper, size = 20.dp)
+                            }
                         }
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(PromiseLayout.minTouch)
-                                .semantics { contentDescription = "Delete exam" }
-                                .clickable(role = Role.Button) { confirmDeleteArmed = true },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            PromiseMinimalIcon(icon = MinimalIcon.Trash, tint = colors.textSecondary, size = 21.dp)
+                        if (confirmDeleteArmed) {
+                            TactileLedgeBox(
+                                fillColor = colors.rose,
+                                ledgeColor = colors.rose.solidBlockLedge(),
+                                cornerRadius = 999.dp,
+                                ledgeHeight = PromiseLedge.compact,
+                                onClick = {
+                                    confirmDeleteArmed = false
+                                    onIntent(StudyIntent.DeleteExam(exam.id))
+                                },
+                                contentAlignment = Alignment.Center,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                PromiseText(
+                                    text = "Delete?",
+                                    style = type.meta,
+                                    color = colors.inkNight,
+                                    maxLines = 1,
+                                )
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(PromiseLayout.minTouch)
+                                    .semantics { contentDescription = "Delete exam" }
+                                    .clickable(role = Role.Button) { confirmDeleteArmed = true },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                PromiseMinimalIcon(icon = MinimalIcon.Trash, tint = colors.textSecondary, size = 21.dp)
+                            }
                         }
                     }
                 },
@@ -331,7 +346,7 @@ internal fun ExamDetailScreen(
                     else -> {
                         PromisePrimaryButton(
                             text = "Start Study Focus",
-                            onClick = { onIntent(StudyIntent.OpenFocusTimer) },
+                            onClick = { onIntent(StudyIntent.StartFocusOnExam(examWithReadiness)) },
                             trailingIcon = { PromiseFlatBoltIcon(color = colors.xpBlue, size = 21.dp) },
                         )
                     }

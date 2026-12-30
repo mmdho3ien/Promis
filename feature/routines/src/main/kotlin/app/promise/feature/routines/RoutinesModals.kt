@@ -215,12 +215,22 @@ internal fun RoutineActionsSheetContent(
         }
     }
 
+    val nextMilestone = app.promise.core.domain.xp.XpEconomy.ROUTINE_MILESTONE_DAYS
+        .firstOrNull { it > item.displayedStreak && it !in routine.awardedMilestones }
+    val nextMilestoneXp = nextMilestone?.let { app.promise.core.domain.xp.XpEconomy.routineMilestoneXp(it) }
+    val subtitle = if (nextMilestone != null && nextMilestoneXp != null) {
+        val remaining = (nextMilestone - item.displayedStreak).coerceAtLeast(1)
+        "${item.displayedStreak}d streak · ${remaining}d to +$nextMilestoneXp XP"
+    } else {
+        "${item.displayedStreak}d streak · All milestones mastered"
+    }
+
     PromiseSheetHeader(
         title = routine.title,
         onClose = { onIntent(RoutinesIntent.DismissModal) },
     )
     PromiseText(
-        text = "${item.displayedStreak}d streak · Everyday",
+        text = subtitle,
         style = type.body,
         color = colors.textSecondary,
     )

@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.promise.core.designsystem.component.PromiseDatePickerContent
 import app.promise.core.designsystem.component.PromiseDestructiveButton
 import app.promise.core.designsystem.component.PromiseInfoRow
 import app.promise.core.designsystem.component.PromiseOptionPill
@@ -99,7 +100,7 @@ internal fun ProjectsModalHost(
             )
 
             is ProjectsModal.TaskActions -> TaskActionsSheetContent(
-                task = active.task,
+                modal = active,
                 logicalDate = state.logicalDate,
                 onIntent = onIntent,
             )
@@ -160,7 +161,27 @@ private fun CreateProjectSheetContent(
 ) {
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
-    val resolvedDate = modal.deadlineOffsetDays?.let { logicalDate.plusDays(it.toLong()) }
+    val resolvedDate = modal.customDeadlineDate
+        ?: modal.deadlineOffsetDays?.let { logicalDate.plusDays(it.toLong()) }
+
+    if (modal.showDatePicker) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+        ) {
+            PromiseDatePickerContent(
+                title = "Project Deadline",
+                initialDate = resolvedDate ?: logicalDate.plusDays(14),
+                todayDate = logicalDate,
+                minDate = logicalDate,
+                onSelectDate = { picked -> onIntent(ProjectsIntent.SelectCreateProjectCustomDate(picked)) },
+                onClearDate = { onIntent(ProjectsIntent.SelectCreateProjectDeadlineOffset(null)) },
+                onClose = { onIntent(ProjectsIntent.ToggleCreateProjectDatePicker(false)) },
+            )
+        }
+        return
+    }
 
     Column(
         modifier = Modifier
@@ -217,16 +238,21 @@ private fun CreateProjectSheetContent(
         ) {
             PromiseOptionPill(
                 label = "None",
-                selected = modal.deadlineOffsetDays == null,
+                selected = modal.deadlineOffsetDays == null && modal.customDeadlineDate == null,
                 onClick = { onIntent(ProjectsIntent.SelectCreateProjectDeadlineOffset(null)) },
             )
             DEADLINE_PRESET_DAYS.forEach { days ->
                 PromiseOptionPill(
                     label = "${days}d",
-                    selected = modal.deadlineOffsetDays == days,
+                    selected = modal.customDeadlineDate == null && modal.deadlineOffsetDays == days,
                     onClick = { onIntent(ProjectsIntent.SelectCreateProjectDeadlineOffset(days)) },
                 )
             }
+            PromiseOptionPill(
+                label = modal.customDeadlineDate?.format(SHEET_DATE_FORMAT) ?: "Pick date",
+                selected = modal.customDeadlineDate != null,
+                onClick = { onIntent(ProjectsIntent.ToggleCreateProjectDatePicker(true)) },
+            )
         }
 
         Spacer(Modifier.height(18.dp))
@@ -255,6 +281,24 @@ private fun EditProjectSheetContent(
             delay(4_000L)
             armedDelete = false
         }
+    }
+
+    if (modal.showDatePicker) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+        ) {
+            PromiseDatePickerContent(
+                title = "Project Deadline",
+                initialDate = modal.deadlineDate ?: logicalDate.plusDays(14),
+                todayDate = logicalDate,
+                onSelectDate = { picked -> onIntent(ProjectsIntent.SelectEditProjectDeadline(picked)) },
+                onClearDate = { onIntent(ProjectsIntent.SelectEditProjectDeadline(null)) },
+                onClose = { onIntent(ProjectsIntent.ToggleEditProjectDatePicker(false)) },
+            )
+        }
+        return
     }
 
     Column(
@@ -315,15 +359,6 @@ private fun EditProjectSheetContent(
                 selected = modal.deadlineDate == null,
                 onClick = { onIntent(ProjectsIntent.SelectEditProjectDeadline(null)) },
             )
-            if (hasCustomCurrentDate) {
-                modal.deadlineDate?.let { customDate ->
-                    PromiseOptionPill(
-                        label = customDate.format(SHEET_DATE_FORMAT),
-                        selected = true,
-                        onClick = {},
-                    )
-                }
-            }
             presetDates.forEach { (days, date) ->
                 PromiseOptionPill(
                     label = "+${days}d",
@@ -331,6 +366,15 @@ private fun EditProjectSheetContent(
                     onClick = { onIntent(ProjectsIntent.SelectEditProjectDeadline(date)) },
                 )
             }
+            PromiseOptionPill(
+                label = if (hasCustomCurrentDate) {
+                    modal.deadlineDate?.format(SHEET_DATE_FORMAT) ?: "Pick date"
+                } else {
+                    "Pick date"
+                },
+                selected = hasCustomCurrentDate,
+                onClick = { onIntent(ProjectsIntent.ToggleEditProjectDatePicker(true)) },
+            )
         }
 
         Spacer(Modifier.height(18.dp))
@@ -427,21 +471,56 @@ private fun AddTaskSheetContent(
 
 @Composable
 private fun TaskActionsSheetContent(
-    task: ProjectTask,
+    modal: ProjectsModal.TaskActions,
     logicalDate: LocalDate,
     onIntent: (ProjectsIntent) -> Unit,
 ) {
+    val task = modal.task
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
     val isSyncedToday = task.pushedToTodayDate == logicalDate
     val isSignal = task.kind == TaskKind.SIGNAL
     val nextKindLabel = if (isSignal) "Noise" else "Signal"
+    val titleChanged = modal.draftTitle.trim() != task.title
+    var confirmDeleteArmed by remember(task.id) { mutableStateOf(false) }
 
-    Column(modifier = Modifier.fillMaxWidth()) {
+    LaunchedEffect(confirmDeleteArmed) {
+        if (confirmDeleteArmed) {
+            delay(4_000L)
+            confirmDeleteArmed = false
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
+    ) {
         PromiseSheetHeader(
-            title = task.title,
+            title = "Task Options",
             onClose = { onIntent(ProjectsIntent.DismissModal) },
         )
+        Spacer(Modifier.height(14.dp))
+
+        PromiseTextField(
+            value = modal.draftTitle,
+            onValueChange = { onIntent(ProjectsIntent.UpdateEditTaskTitle(it)) },
+            placeholder = "Task title",
+            isError = modal.validationError != null,
+            onImeAction = { onIntent(ProjectsIntent.SaveEditTaskTitle) },
+        )
+        if (modal.validationError != null) {
+            Spacer(Modifier.height(6.dp))
+            PromiseText(text = modal.validationError, style = type.meta, color = colors.rose)
+        }
+        if (titleChanged) {
+            Spacer(Modifier.height(10.dp))
+            PromisePrimaryButton(
+                text = "Save Title",
+                onClick = { onIntent(ProjectsIntent.SaveEditTaskTitle) },
+            )
+        }
+
         Spacer(Modifier.height(14.dp))
 
         if (!task.isCompleted && !isSyncedToday) {
@@ -525,12 +604,18 @@ private fun TaskActionsSheetContent(
 
         Spacer(Modifier.height(16.dp))
         PromiseDestructiveButton(
-            text = if (task.isCompleted) {
-                "Delete & Revoke ${XpEconomy.taskBaseXp(task.kind)} XP"
-            } else {
-                "Delete Task"
+            text = when {
+                task.isCompleted && confirmDeleteArmed -> "Tap again to delete & revoke"
+                task.isCompleted -> "Delete & Revoke ${XpEconomy.taskBaseXp(task.kind)} XP"
+                else -> "Delete Task"
             },
-            onClick = { onIntent(ProjectsIntent.DeleteTask(task.id)) },
+            onClick = {
+                if (task.isCompleted && !confirmDeleteArmed) {
+                    confirmDeleteArmed = true
+                } else {
+                    onIntent(ProjectsIntent.DeleteTask(task.id))
+                }
+            },
         )
     }
 }

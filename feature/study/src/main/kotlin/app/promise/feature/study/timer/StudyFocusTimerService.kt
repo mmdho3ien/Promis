@@ -86,8 +86,22 @@ class StudyFocusTimerService : Service() {
         if (tickJob?.isActive == true) return
         tickJob = serviceScope.launch {
             while (isActive) {
+                val beforePhase = timerController.state.value.phase
                 timerController.tick()
                 val state = timerController.state.value
+                if (beforePhase != FocusTimerPhase.AWAITING_LOG && state.phase == FocusTimerPhase.AWAITING_LOG) {
+                    val mins = state.completedFocusMinutes(timerController.currentElapsedMs())
+                    val target = state.target?.label ?: "Study Session"
+                    postCompletionAlert(
+                        title = "Focus session complete (${mins}m)",
+                        body = "Tap to log your XP for $target",
+                    )
+                } else if (beforePhase == FocusTimerPhase.BREAK_RUNNING && state.isBreakCompleted) {
+                    postCompletionAlert(
+                        title = "Break complete",
+                        body = "Ready for your next focus session",
+                    )
+                }
                 if (state.phase == FocusTimerPhase.IDLE || state.phase == FocusTimerPhase.AWAITING_LOG) {
                     stopForegroundAndSelf()
                     break
@@ -109,8 +123,8 @@ class StudyFocusTimerService : Service() {
         }
     }
 
-    private fun updateNotificationSafely(notification: Notification) {
-        val canPost = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    private fun canPostNotifications(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(
                 this,
                 Manifest.permission.POST_NOTIFICATIONS,
@@ -118,9 +132,37 @@ class StudyFocusTimerService : Service() {
         } else {
             true
         }
-        if (!canPost) return
+
+    private fun updateNotificationSafely(notification: Notification) {
+        if (!canPostNotifications()) return
         val nm = getSystemService(NotificationManager::class.java) ?: return
         runCatching { nm.notify(NOTIFICATION_ID, notification) }
+    }
+
+    private fun postCompletionAlert(title: String, body: String) {
+        if (!canPostNotifications()) return
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+        val contentIntent = launchIntent?.let {
+            PendingIntent.getActivity(
+                this,
+                2,
+                it,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        }
+        val alert = NotificationCompat.Builder(this, CHANNEL_ALERTS_ID)
+            .setSmallIcon(R.drawable.ic_stat_timer)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .apply { if (contentIntent != null) setContentIntent(contentIntent) }
+            .build()
+        runCatching { nm.notify(ALERT_NOTIFICATION_ID, alert) }
     }
 
     private fun stopForegroundAndSelf() {
@@ -132,18 +174,30 @@ class StudyFocusTimerService : Service() {
 
     private fun ensureNotificationChannel() {
         val nm = getSystemService(NotificationManager::class.java) ?: return
-        if (nm.getNotificationChannel(CHANNEL_ID) != null) return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "Study Focus Timer",
-            NotificationManager.IMPORTANCE_LOW,
-        ).apply {
-            description = "Live countdown and stopwatch notification for active Study sessions."
-            setShowBadge(false)
-            setSound(null, null)
-            enableVibration(false)
+        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Study Focus Timer",
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = "Live countdown and stopwatch notification for active Study sessions."
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
+            }
+            nm.createNotificationChannel(channel)
         }
-        nm.createNotificationChannel(channel)
+        if (nm.getNotificationChannel(CHANNEL_ALERTS_ID) == null) {
+            val alertChannel = NotificationChannel(
+                CHANNEL_ALERTS_ID,
+                "Focus Session Alerts",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = "Sound and vibration alert when a Pomodoro or break completes."
+                enableVibration(true)
+            }
+            nm.createNotificationChannel(alertChannel)
+        }
     }
 
     private fun buildNotification(state: FocusTimerState): Notification {
@@ -206,7 +260,9 @@ class StudyFocusTimerService : Service() {
 
     companion object {
         const val CHANNEL_ID = "promise_focus_timer"
+        const val CHANNEL_ALERTS_ID = "promise_focus_alerts"
         const val NOTIFICATION_ID = 7001
+        const val ALERT_NOTIFICATION_ID = 7002
         const val ACTION_START = "app.promise.action.FOCUS_START"
         const val ACTION_PAUSE = "app.promise.action.FOCUS_PAUSE"
         const val ACTION_RESUME = "app.promise.action.FOCUS_RESUME"
@@ -246,4 +302,10 @@ abstract class StudyTimerModule {
     abstract fun bindFocusTimerServiceBridge(
         impl: AndroidFocusTimerServiceBridge,
     ): FocusTimerServiceBridge
+
+    @Binds
+    @Singleton
+    abstract fun bindFocusTimerPersistence(
+        impl: SharedPrefsFocusTimerPersistence,
+    ): FocusTimerPersistence
 }

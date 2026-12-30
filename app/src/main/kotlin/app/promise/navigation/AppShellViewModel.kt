@@ -2,12 +2,18 @@ package app.promise.navigation
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.promise.core.data.auth.AuthRepository
 import app.promise.core.data.auth.AuthResult
 import app.promise.core.data.auth.AuthState
 import app.promise.core.data.auth.GoogleCredentialSignInHelper
+import app.promise.core.data.backup.LocalBackupImportResult
+import app.promise.core.data.backup.LocalBackupManager
+import app.promise.core.data.local.LocalAppSettings
+import app.promise.core.data.local.LocalAppSettingsStore
+import app.promise.core.data.local.LocalDatabaseResetter
 import app.promise.core.data.local.dao.SyncOutboxDao
 import app.promise.core.data.local.mapper.UserPreferences
 import app.promise.core.data.repository.CelebrationEventBus
@@ -25,7 +31,9 @@ import app.promise.core.data.sync.SyncStatus
 import app.promise.core.domain.achievement.AchievementCategory
 import app.promise.core.domain.quest.WeeklyQuestCycle
 import app.promise.core.domain.time.DayClock
+import app.promise.reminder.FlameReminderScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -36,7 +44,15 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
 import javax.inject.Inject
+
+data class PendingAccountSwitch(
+    val newUid: String,
+    val displayName: String?,
+    val email: String?,
+)
 
 data class DrawerSummary(
     val rankLevel: Int = 1,
@@ -51,11 +67,14 @@ data class DrawerSummary(
 
 data class AppShellUiState(
     val preferences: UserPreferences = UserPreferences(),
+    val localSettings: LocalAppSettings = LocalAppSettings(),
     val authState: AuthState = AuthState.SignedOut,
     val syncStatus: SyncStatus = SyncStatus.LocalOnly,
     val pendingSyncCount: Int = 0,
     val activeCelebration: PromiseCelebrationEvent? = null,
     val authMessage: String? = null,
+    val pendingAccountSwitch: PendingAccountSwitch? = null,
+    val isBackupBusy: Boolean = false,
     val testMode: TestModeSnapshot = TestModeSnapshot(),
     val testModeFeedback: String? = null,
     val isTestActionRunning: Boolean = false,
@@ -66,6 +85,10 @@ data class AppShellUiState(
 @HiltViewModel
 class AppShellViewModel @Inject constructor(
     private val preferencesRepository: PreferencesRepository,
+    private val localAppSettingsStore: LocalAppSettingsStore,
+    private val localBackupManager: LocalBackupManager,
+    private val databaseResetter: LocalDatabaseResetter,
+    private val flameReminderScheduler: FlameReminderScheduler,
     private val authRepository: AuthRepository,
     private val syncCoordinator: SyncCoordinator,
     private val syncScheduler: SyncScheduler,
@@ -79,6 +102,8 @@ class AppShellViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val authMessageFlow = MutableStateFlow<String?>(null)
+    private val pendingAccountSwitchFlow = MutableStateFlow<PendingAccountSwitch?>(null)
+    private val backupBusyFlow = MutableStateFlow(false)
     private val testModeFeedbackFlow = MutableStateFlow<String?>(null)
     private val testActionBusyFlow = MutableStateFlow(false)
 
@@ -134,9 +159,20 @@ class AppShellViewModel @Inject constructor(
         AuxShellState(message, testSnapshot, testFeedback, busy, drawer)
     }
 
-    val uiState: StateFlow<AppShellUiState> = combine(coreState, auxState) { core, aux ->
+    private val deviceState = combine(
+        localAppSettingsStore.settings,
+        pendingAccountSwitchFlow,
+        backupBusyFlow,
+    ) { localSettings, pendingSwitch, backupBusy ->
+        DeviceShellState(localSettings, pendingSwitch, backupBusy)
+    }
+
+    val uiState: StateFlow<AppShellUiState> = combine(coreState, auxState, deviceState) { core, aux, device ->
         core.copy(
+            localSettings = device.localSettings,
             authMessage = aux.authMessage,
+            pendingAccountSwitch = device.pendingAccountSwitch,
+            isBackupBusy = device.isBackupBusy,
             testMode = aux.testMode,
             testModeFeedback = aux.testModeFeedback,
             isTestActionRunning = aux.isTestActionRunning,
@@ -145,17 +181,28 @@ class AppShellViewModel @Inject constructor(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = AppShellUiState(),
+        initialValue = AppShellUiState(localSettings = localAppSettingsStore.settings.value),
     )
 
     init {
         viewModelScope.launch {
             progressRepository.ensureWeeklyQuestsReady(dayClock.logicalDateAt())
         }
+        val initialLocal = localAppSettingsStore.settings.value
+        if (initialLocal.flameReminderEnabled) {
+            flameReminderScheduler.scheduleNext(
+                hour = initialLocal.flameReminderHour,
+                minute = initialLocal.flameReminderMinute,
+            )
+        }
         viewModelScope.launch {
             authRepository.authState.collect { auth ->
                 if (auth is AuthState.SignedIn) {
-                    syncScheduler.schedulePeriodicSync()
+                    val lastUid = localAppSettingsStore.settings.value.lastSignedInUid
+                    val isDifferentAccount = lastUid != null && lastUid != auth.user.uid
+                    if (!isDifferentAccount && pendingAccountSwitchFlow.value == null) {
+                        syncScheduler.schedulePeriodicSync()
+                    }
                 }
             }
         }
@@ -179,6 +226,92 @@ class AppShellViewModel @Inject constructor(
         }
     }
 
+    fun setLocalDisplayName(name: String) {
+        val cleaned = name.trim()
+        val previous = localAppSettingsStore.settings.value.localDisplayName
+        if (cleaned == previous) return
+        localAppSettingsStore.setLocalDisplayName(cleaned)
+        authMessageFlow.value = if (cleaned.isEmpty()) "Display name reset" else "Display name saved"
+    }
+
+    fun setFlameReminder(
+        enabled: Boolean,
+        hour: Int = localAppSettingsStore.settings.value.flameReminderHour,
+        minute: Int = 0,
+    ) {
+        localAppSettingsStore.setFlameReminder(enabled = enabled, hour = hour, minute = minute)
+        if (enabled) {
+            flameReminderScheduler.scheduleNext(hour, minute)
+            val timeLabel = String.format(Locale.US, "%02d:%02d", hour, minute)
+            authMessageFlow.value = "Gentle flame reminder set for $timeLabel"
+        } else {
+            flameReminderScheduler.cancel()
+            authMessageFlow.value = "Flame reminder turned off"
+        }
+    }
+
+    fun unlockQaLab() {
+        if (!localAppSettingsStore.settings.value.qaLabUnlocked) {
+            localAppSettingsStore.setQaLabUnlocked(true)
+            authMessageFlow.value = "QA Lab unlocked"
+        }
+    }
+
+    fun exportBackupToUri(context: Context, uri: Uri) {
+        if (backupBusyFlow.value) return
+        viewModelScope.launch {
+            backupBusyFlow.value = true
+            try {
+                val json = localBackupManager.exportBackupJson()
+                val written = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { stream ->
+                            stream.write(json.toByteArray(Charsets.UTF_8))
+                            stream.flush()
+                        } ?: error("Unable to open destination file")
+                    }
+                }
+                authMessageFlow.value = written.fold(
+                    onSuccess = { "Local JSON backup exported" },
+                    onFailure = { err -> err.localizedMessage ?: "Export failed" },
+                )
+            } finally {
+                backupBusyFlow.value = false
+            }
+        }
+    }
+
+    fun importBackupFromUri(context: Context, uri: Uri, replaceExisting: Boolean = false) {
+        if (backupBusyFlow.value) return
+        viewModelScope.launch {
+            backupBusyFlow.value = true
+            try {
+                val rawResult = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                            it.readText()
+                        } ?: error("Unable to read backup file")
+                    }
+                }
+                val rawJson = rawResult.getOrElse { err ->
+                    authMessageFlow.value = err.localizedMessage ?: "Unable to read backup file"
+                    return@launch
+                }
+                when (val outcome = localBackupManager.importBackupJson(rawJson, replaceExisting)) {
+                    is LocalBackupImportResult.Restored -> {
+                        authMessageFlow.value = "Backup restored (${outcome.recordsImported} records)"
+                    }
+
+                    is LocalBackupImportResult.InvalidBackup -> {
+                        authMessageFlow.value = outcome.reason
+                    }
+                }
+            } finally {
+                backupBusyFlow.value = false
+            }
+        }
+    }
+
     fun dismissCelebration() {
         celebrationEventBus.dismissCurrent()
     }
@@ -193,8 +326,11 @@ class AppShellViewModel @Inject constructor(
 
     fun triggerManualSync() {
         viewModelScope.launch {
+            if (testSnapshotFlow.value.testModeEnabled) {
+                authMessageFlow.value = "Cloud sync is paused while Test Mode is active"
+                return@launch
+            }
             syncCoordinator.syncNow()
-            syncScheduler.requestImmediateSync()
         }
     }
 
@@ -206,13 +342,39 @@ class AppShellViewModel @Inject constructor(
         }
         val webClientId = activityContext.getString(webClientIdRes)
         viewModelScope.launch {
+            val previousUid = localAppSettingsStore.settings.value.lastSignedInUid
             GoogleCredentialSignInHelper.requestGoogleIdToken(activityContext, webClientId)
                 .onSuccess { idToken ->
                     when (val res = authRepository.signInWithGoogleIdToken(idToken)) {
                         is AuthResult.Success -> {
-                            syncScheduler.schedulePeriodicSync()
-                            syncScheduler.requestImmediateSync()
-                            authMessageFlow.value = "Signed in · Cloud backup active"
+                            val user = res.user
+                            when {
+                                previousUid == null -> {
+                                    // First Google Sign-In on this device: back up existing offline data cleanly
+                                    localAppSettingsStore.setLastSignedInUid(user.uid)
+                                    syncCoordinator.enqueueFullLocalBackup()
+                                    syncCoordinator.resetLastSyncCursor()
+                                    syncScheduler.schedulePeriodicSync()
+                                    syncCoordinator.syncNow()
+                                    authMessageFlow.value = "Signed in · Local progress backed up"
+                                }
+
+                                previousUid == user.uid -> {
+                                    syncScheduler.schedulePeriodicSync()
+                                    syncCoordinator.syncNow()
+                                    authMessageFlow.value = "Signed in · Cloud backup active"
+                                }
+
+                                else -> {
+                                    // Different Google account detected: ask user before mixing local data
+                                    syncScheduler.cancelAllSync()
+                                    pendingAccountSwitchFlow.value = PendingAccountSwitch(
+                                        newUid = user.uid,
+                                        displayName = user.displayName,
+                                        email = user.email,
+                                    )
+                                }
+                            }
                         }
 
                         is AuthResult.Error -> {
@@ -223,6 +385,42 @@ class AppShellViewModel @Inject constructor(
                 .onFailure { err ->
                     authMessageFlow.value = err.localizedMessage ?: "Sign-in cancelled"
                 }
+        }
+    }
+
+    fun resolveAccountSwitchReplace() {
+        val pending = pendingAccountSwitchFlow.value ?: return
+        pendingAccountSwitchFlow.value = null
+        viewModelScope.launch {
+            databaseResetter.clearAllLocalTables()
+            syncCoordinator.clearLocalOutbox()
+            syncCoordinator.resetLastSyncCursor()
+            localAppSettingsStore.setLastSignedInUid(pending.newUid)
+            syncScheduler.schedulePeriodicSync()
+            syncCoordinator.syncNow()
+            authMessageFlow.value = "Switched account · Cloud data restored"
+        }
+    }
+
+    fun resolveAccountSwitchMerge() {
+        val pending = pendingAccountSwitchFlow.value ?: return
+        pendingAccountSwitchFlow.value = null
+        viewModelScope.launch {
+            localAppSettingsStore.setLastSignedInUid(pending.newUid)
+            syncCoordinator.enqueueFullLocalBackup()
+            syncCoordinator.resetLastSyncCursor()
+            syncScheduler.schedulePeriodicSync()
+            syncCoordinator.syncNow()
+            authMessageFlow.value = "Switched account · Local data merged"
+        }
+    }
+
+    fun cancelAccountSwitch() {
+        pendingAccountSwitchFlow.value = null
+        viewModelScope.launch {
+            authRepository.signOut()
+            syncScheduler.cancelAllSync()
+            authMessageFlow.value = "Account switch cancelled"
         }
     }
 
@@ -244,7 +442,7 @@ class AppShellViewModel @Inject constructor(
         viewModelScope.launch {
             testModeRepository.setTestModeEnabled(enabled)
             authMessageFlow.value = if (enabled) {
-                "Test mode enabled · Open QA Lab below"
+                "Test mode enabled · Cloud sync paused"
             } else {
                 "Test mode disabled · Live clock active"
             }
@@ -338,4 +536,10 @@ private data class AuxShellState(
     val testModeFeedback: String?,
     val isTestActionRunning: Boolean,
     val drawerSummary: DrawerSummary,
+)
+
+private data class DeviceShellState(
+    val localSettings: LocalAppSettings,
+    val pendingAccountSwitch: PendingAccountSwitch?,
+    val isBackupBusy: Boolean,
 )

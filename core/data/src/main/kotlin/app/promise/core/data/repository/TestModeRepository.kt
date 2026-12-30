@@ -152,15 +152,15 @@ class DefaultTestModeRepository @Inject constructor(
             val coreMetrics = combine(
                 todayTaskDao.observeForDate(dateStr),
                 studyDao.observeStudyMinutesForDate(dateStr),
-                xpLedgerDao.observeAll(),
+                xpLedgerDao.observeTotalXp(),
                 gamificationStateDao.observeState(),
                 gamificationStateDao.observeWeeklyQuestCycle(anchorStr),
-            ) { tasks, studyMin, xpEntities, stateEntity, questCycle ->
+            ) { tasks, studyMin, rawTotalXp, stateEntity, questCycle ->
                 val domainTasks = tasks.map { it.toDomain() }
                 val snap = DailyActivitySnapshot.from(logicalDate, domainTasks, studyMin)
                 val eval = StreakEngine.evaluate(snap)
                 val streakState = stateEntity?.toStreakState() ?: StreakState()
-                val totalXp = XpLedger.totalXp(xpEntities.map { it.toDomain() })
+                val totalXp = rawTotalXp.coerceAtLeast(0)
                 val booster = stateEntity?.toActiveBooster()?.takeIf {
                     it.isActiveAt(dayClock.nowInstant().toEpochMilli())
                 }
@@ -188,8 +188,11 @@ class DefaultTestModeRepository @Inject constructor(
     override suspend fun setTestModeEnabled(enabled: Boolean) {
         val hadOffset = clockController.dayOffsetDays.value != 0
         clockController.setTestModeEnabled(enabled)
-        if (!enabled && hadOffset) {
-            realignLastActiveDateToCurrentClock()
+        if (!enabled) {
+            syncOutboxDao.clearAll()
+            if (hadOffset) {
+                realignLastActiveDateToCurrentClock()
+            }
         }
     }
 
@@ -488,14 +491,7 @@ class DefaultTestModeRepository @Inject constructor(
             )
             val updatedEntity = completedCycle.toEntity(now)
             gamificationStateDao.upsertWeeklyQuestCycle(updatedEntity)
-            syncOutboxDao.enqueue(
-                SyncCoordinator.outboxUpsert(
-                    collection = SyncCollections.WEEKLY_QUEST_CYCLES,
-                    documentId = updatedEntity.weekAnchorSaturday,
-                    payloadJson = PromiseJson.instance.encodeToString(updatedEntity),
-                    timestampEpochMs = now,
-                ),
-            )
+            syncOutboxDao.clearAll()
         }
 
         return "All 3 Weekly Quests done · Open Weekly Chest in Progress!"
@@ -665,15 +661,17 @@ class DefaultTestModeRepository @Inject constructor(
         projectRepository.addProjectTask(designProject.id, "Configure custom domain", TaskKind.NOISE)
         projectRepository.toggleProjectTaskCompletion(p2t1.id)
 
-        // Ensure weekly quests exist & have live progress reflected, and clear any celebrations fired during seeding
+        // Ensure weekly quests exist & have live progress reflected, clear celebrations & outbox so demo data stays local
         sideEffects.ensureCurrentWeeklyQuestCycle(today, now)
         celebrationBus.clearAll()
+        syncOutboxDao.clearAll()
 
         return "Demo workspace seeded across Today, Routines, Study, Projects & Progress!"
     }
 
     override suspend fun wipeAllLocalData(): String {
         databaseResetter.clearAllLocalTables()
+        syncOutboxDao.clearAll()
         celebrationBus.clearAll()
         clockController.resetOffset()
         return "All local data wiped · Fresh Day-0 state"

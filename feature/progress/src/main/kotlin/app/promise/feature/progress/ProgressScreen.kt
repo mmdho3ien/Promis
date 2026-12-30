@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -40,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +56,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -71,6 +74,8 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.promise.core.data.repository.DayFlameStatus
+import app.promise.core.data.repository.DayStudyMinutes
 import app.promise.core.data.repository.ProgressOverview
 import app.promise.core.designsystem.component.PromiseBottomScrollFade
 import app.promise.core.designsystem.component.PromiseFeedbackPill
@@ -98,6 +103,7 @@ import app.promise.core.designsystem.theme.PromiseTheme
 import app.promise.core.domain.achievement.AchievementCategory
 import app.promise.core.domain.achievement.AchievementEngine
 import app.promise.core.domain.achievement.AchievementProgress
+import app.promise.core.domain.model.DailyStreakTier
 import app.promise.core.domain.model.StreakState
 import app.promise.core.domain.quest.ActiveWeeklyQuest
 import app.promise.core.domain.quest.QuestMetricKind
@@ -106,12 +112,35 @@ import app.promise.core.domain.rank.RankLadder
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
+import java.time.DayOfWeek
+import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private fun formatNumber(value: Int): String =
     NumberFormat.getIntegerInstance(Locale.US).format(value)
+
+private fun formatDurationCompact(totalMinutes: Int): String {
+    if (totalMinutes <= 0) return "0m"
+    val hours = totalMinutes / 60
+    val mins = totalMinutes % 60
+    return when {
+        hours > 0 && mins > 0 -> "${hours}h ${mins}m"
+        hours > 0 -> "${hours}h"
+        else -> "${mins}m"
+    }
+}
+
+private fun shortWeekdayLabel(dayOfWeek: DayOfWeek): String = when (dayOfWeek) {
+    DayOfWeek.SATURDAY -> "Sa"
+    DayOfWeek.SUNDAY -> "Su"
+    DayOfWeek.MONDAY -> "Mo"
+    DayOfWeek.TUESDAY -> "Tu"
+    DayOfWeek.WEDNESDAY -> "We"
+    DayOfWeek.THURSDAY -> "Th"
+    DayOfWeek.FRIDAY -> "Fr"
+}
 
 fun achievementVisualFor(
     category: AchievementCategory,
@@ -130,6 +159,7 @@ fun achievementVisualFor(
 @Composable
 fun ProgressRoute(
     profileName: String = "Promise",
+    onOpenSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: ProgressViewModel = hiltViewModel(),
 ) {
@@ -154,6 +184,7 @@ fun ProgressRoute(
     ProgressScreen(
         state = state,
         profileName = profileName,
+        onOpenSettings = onOpenSettings,
         onIntent = viewModel::onIntent,
         modifier = modifier,
     )
@@ -165,6 +196,7 @@ fun ProgressScreen(
     onIntent: (ProgressIntent) -> Unit,
     modifier: Modifier = Modifier,
     profileName: String = "Promise",
+    onOpenSettings: () -> Unit = {},
 ) {
     val colors = PromiseTheme.colors
 
@@ -175,9 +207,11 @@ fun ProgressScreen(
         } else {
             ProgressContent(
                 overview = overview,
+                logicalDate = state.logicalDate,
                 profileName = profileName,
                 boosterLabel = state.activeBoosterRemainingLabel,
                 unlockedLevelsCount = state.totalAchievementLevelsUnlocked,
+                onOpenSettings = onOpenSettings,
                 onIntent = onIntent,
             )
         }
@@ -217,13 +251,16 @@ fun ProgressScreen(
 @Composable
 private fun ProgressContent(
     overview: ProgressOverview,
+    logicalDate: LocalDate,
     profileName: String,
     boosterLabel: String?,
     unlockedLevelsCount: Int,
+    onOpenSettings: () -> Unit,
     onIntent: (ProgressIntent) -> Unit,
 ) {
     val colors = PromiseTheme.colors
     val type = PromiseTheme.typography
+    val density = LocalDensity.current
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
@@ -236,6 +273,14 @@ private fun ProgressContent(
     val completedQuestsCount = cycle?.allQuests?.count { it.isCompleted } ?: 0
     val canRerollAny = cycle != null && !cycle.rerollUsed && cycle.allQuests.any { !it.isCompleted }
     var isRerollMode by remember(cycle?.weekAnchorSaturday, cycle?.rerollUsed) { mutableStateOf(false) }
+
+    // Scroll-reactive top status-bar scrim so scrolled cards never bleed behind Android clock/battery icons
+    val scrimRangePx = with(density) { 44.dp.toPx() }.coerceAtLeast(1f)
+    val statusBarScrimAlpha by remember(scrollState, scrimRangePx) {
+        derivedStateOf {
+            (scrollState.value / scrimRangePx).coerceIn(0f, 1f)
+        }
+    }
 
     // Continuous spring-driven arc position across Ranks 1..10 (replaces old Ladder sheet)
     val arcPosition = remember { Animatable(currentLevel.toFloat()) }
@@ -262,6 +307,20 @@ private fun ProgressContent(
     )
 
     val initial = profileName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "P"
+    val selectRank: (Int) -> Unit = { targetLevel ->
+        if (hapticsEnabled) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+        scope.launch {
+            arcPosition.animateTo(
+                targetValue = targetLevel.toFloat(),
+                animationSpec = spring(
+                    dampingRatio = 0.80f,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            )
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Scrollable full-bleed column: atmospheric rank glow sits at the very top behind status bar
@@ -270,8 +329,9 @@ private fun ProgressContent(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(scrollState),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // Hero Zone: Centered Profile & Name + Curved 5-Badge Rank Arc + Info Stack (Image 3 layout)
+                // Hero Zone: Centered Profile & Name + Curved 5-Badge Rank Arc + Info Stack
                 Box(modifier = Modifier.fillMaxWidth()) {
                     // Full-bleed edge-to-edge ambient radial glow fading smoothly into #090B18 Ink Night
                     RankAmbientGlowBackdrop(
@@ -280,8 +340,27 @@ private fun ProgressContent(
                         isPrismatic = inspectedPalette.isPrismatic && !isInspectedLocked,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(470.dp),
+                            .height(490.dp),
                     )
+
+                    // Direct Settings shortcut in top-right corner of Progress hero
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                            .padding(top = 8.dp, end = 12.dp)
+                            .size(PromiseLayout.minTouch)
+                            .clip(CircleShape)
+                            .semantics { contentDescription = "Open settings" }
+                            .clickable(role = Role.Button, onClick = onOpenSettings),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        PromiseMinimalIcon(
+                            icon = MinimalIcon.Gear,
+                            tint = colors.paper.copy(alpha = 0.78f),
+                            size = 22.dp,
+                        )
+                    }
 
                     Column(
                         modifier = Modifier
@@ -319,7 +398,7 @@ private fun ProgressContent(
                             style = type.headline.copy(fontSize = 21.sp, textAlign = TextAlign.Center),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 24.dp),
+                            modifier = Modifier.padding(horizontal = 60.dp),
                         )
                         Spacer(Modifier.height(3.dp))
                         Row(
@@ -352,7 +431,7 @@ private fun ProgressContent(
                                     size = 16.dp,
                                 )
                                 PromiseText(
-                                    text = "${overview.streakState.currentMainStreak}d streak",
+                                    text = "${overview.displayedMainStreak}d streak",
                                     style = type.meta,
                                     color = colors.paper.copy(alpha = 0.76f),
                                 )
@@ -386,30 +465,17 @@ private fun ProgressContent(
 
                         Spacer(Modifier.height(14.dp))
 
-                        // 2. Curved 5-Badge Interactive Rank Arc (Swipe or Tap any rank 1..10, Zero Ladder)
+                        // 2. Curved 5-Badge Interactive Rank Arc (Swipe or Tap any rank 1..10)
                         RankCurvedArcCarousel(
                             arcPosition = arcPosition,
                             currentLevel = currentLevel,
                             lockedTint = animatedAmbientColor,
-                            onSelectRank = { targetLevel ->
-                                if (hapticsEnabled) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                                scope.launch {
-                                    arcPosition.animateTo(
-                                        targetValue = targetLevel.toFloat(),
-                                        animationSpec = spring(
-                                            dampingRatio = 0.80f,
-                                            stiffness = Spring.StiffnessMediumLow,
-                                        ),
-                                    )
-                                }
-                            },
+                            onSelectRank = selectRank,
                         )
 
                         Spacer(Modifier.height(4.dp))
 
-                        // Centered Rank Title, Status Pill & Progress Bar directly below arc (Image 3 rhythm)
+                        // Centered Rank Title, Status Pill & Progress Bar directly below arc
                         AnimatedContent(
                             targetState = inspectedLevel,
                             transitionSpec = {
@@ -426,12 +492,12 @@ private fun ProgressContent(
 
                             val subtitleText = when {
                                 shownCurrent && nextRank != null -> {
-                                    "Rank $currentLevel · ${formatNumber(rank.totalXp)} / ${formatNumber(nextRank.requiredXp)} XP"
+                                    "Rank $currentLevel of 10 · ${formatNumber(rank.totalXp)} / ${formatNumber(nextRank.requiredXp)} XP"
                                 }
 
-                                shownCurrent -> "Rank 10 · Max Rank"
-                                shownLocked -> "Rank $shownLevel · Unlocks at ${formatNumber(shownTier.requiredXp)} XP"
-                                else -> "Rank $shownLevel · Unlocked at ${formatNumber(shownTier.requiredXp)} XP"
+                                shownCurrent -> "Rank 10 of 10 · Max Rank"
+                                shownLocked -> "Rank $shownLevel of 10 · Unlocks at ${formatNumber(shownTier.requiredXp)} XP"
+                                else -> "Rank $shownLevel of 10 · Unlocked at ${formatNumber(shownTier.requiredXp)} XP"
                             }
 
                             val pillText = when {
@@ -457,6 +523,7 @@ private fun ProgressContent(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .widthIn(max = PromiseLayout.maxContentWidth)
                                     .padding(horizontal = 24.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
@@ -479,27 +546,14 @@ private fun ProgressContent(
                                 )
                                 Spacer(Modifier.height(11.dp))
 
-                                // Signature Image-3 Tinted Capsule Pill
+                                // Official DESIGN.md Hero Aura Pill exception
                                 RankStatusPill(
                                     text = pillText,
                                     palette = shownPalette,
                                     isLocked = shownLocked,
                                     isCompleted = !shownCurrent && !shownLocked,
                                     onClick = if (!shownCurrent) {
-                                        {
-                                            if (hapticsEnabled) {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            }
-                                            scope.launch {
-                                                arcPosition.animateTo(
-                                                    targetValue = currentLevel.toFloat(),
-                                                    animationSpec = spring(
-                                                        dampingRatio = 0.82f,
-                                                        stiffness = Spring.StiffnessMediumLow,
-                                                    ),
-                                                )
-                                            }
-                                        }
+                                        { selectRank(currentLevel) }
                                     } else {
                                         null
                                     },
@@ -517,6 +571,16 @@ private fun ProgressContent(
                         }
 
                         Spacer(Modifier.height(10.dp))
+
+                        // 10-rank position indicator dots (tappable to jump across Ranks 1..10)
+                        RankLadderDotsRow(
+                            currentLevel = currentLevel,
+                            inspectedLevel = inspectedLevel,
+                            accentColor = inspectedPalette.accent,
+                            onSelectRank = selectRank,
+                        )
+
+                        Spacer(Modifier.height(6.dp))
 
                         // Compact Freeze Wallets Strip
                         Row(
@@ -555,14 +619,33 @@ private fun ProgressContent(
                     }
                 }
 
-                // Body Sections on Pure #090B18 Ink Night: Achievements -> Weekly Quests -> Weekly Reward
+                // Body Sections on Pure #090B18 Ink Night: Focus Rhythm -> Achievements -> Weekly Quests -> Weekly Reward
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .widthIn(max = PromiseLayout.maxContentWidth)
                         .padding(horizontal = PromiseLayout.screenMargin),
                 ) {
-                    // 3. Achievements Section
-                    Spacer(Modifier.height(14.dp))
+                    // 3. Focus Rhythm (7-day Study Bars + 28-day Flame Heatmap)
+                    if (overview.last7DaysStudy.isNotEmpty() || overview.last28DaysFlame.isNotEmpty()) {
+                        Spacer(Modifier.height(14.dp))
+                        val weeklyMinutes = overview.last7DaysStudy.sumOf { it.minutes }
+                        PromiseSectionHeader(
+                            title = "Focus Rhythm",
+                            countLabel = "${formatDurationCompact(weeklyMinutes)} · 7d",
+                        )
+                        Spacer(Modifier.height(PromiseLayout.sectionHeaderGap))
+                        FocusRhythmCard(
+                            last7DaysStudy = overview.last7DaysStudy,
+                            last28DaysFlame = overview.last28DaysFlame,
+                            todayDate = logicalDate,
+                        )
+                        Spacer(Modifier.height(PromiseLayout.sectionGap))
+                    } else {
+                        Spacer(Modifier.height(14.dp))
+                    }
+
+                    // 4. Achievements Section
                     PromiseSectionHeader(
                         title = "Achievements",
                         countLabel = "$unlockedLevelsCount/64",
@@ -578,7 +661,7 @@ private fun ProgressContent(
                         }
                     }
 
-                    // 4. Weekly Quests Section
+                    // 5. Weekly Quests Section
                     Spacer(Modifier.height(PromiseLayout.sectionGap))
                     PromiseSectionHeader(
                         title = "Weekly Quests",
@@ -621,7 +704,7 @@ private fun ProgressContent(
                         }
                     }
 
-                    // 5. Weekly Reward Section (bottom)
+                    // 6. Weekly Reward Section (bottom)
                     Spacer(Modifier.height(PromiseLayout.sectionGap))
                     PromiseSectionHeader(
                         title = "Weekly Reward",
@@ -728,10 +811,273 @@ private fun ProgressContent(
                 }
             }
 
+            // Scroll-reactive status-bar backdrop scrim (non-blocking)
+            if (statusBarScrimAlpha > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .graphicsLayer { alpha = statusBarScrimAlpha }
+                        .background(
+                            brush = Brush.verticalGradient(
+                                0f to colors.inkNight,
+                                0.72f to colors.inkNight.copy(alpha = 0.92f),
+                                1f to Color.Transparent,
+                            ),
+                        ),
+                ) {
+                    Spacer(
+                        modifier = Modifier
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                            .height(20.dp),
+                    )
+                }
+            }
+
             PromiseBottomScrollFade(
                 visible = scrollState.canScrollForward,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
+        }
+    }
+}
+
+@Composable
+private fun RankLadderDotsRow(
+    currentLevel: Int,
+    inspectedLevel: Int,
+    accentColor: Color,
+    onSelectRank: (Int) -> Unit,
+) {
+    val colors = PromiseTheme.colors
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (level in 1..10) {
+            val isInspected = level == inspectedLevel
+            val isUnlocked = level <= currentLevel
+            val dotColor = when {
+                isInspected && isUnlocked -> accentColor
+                isInspected -> colors.paper.copy(alpha = 0.75f)
+                isUnlocked -> colors.paper.copy(alpha = 0.42f)
+                else -> colors.paper.copy(alpha = 0.16f)
+            }
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .semantics { contentDescription = "Jump to rank $level of 10" }
+                    .clickable(role = Role.Button) { onSelectRank(level) }
+                    .padding(horizontal = 3.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(if (isInspected) 18.dp else 6.dp)
+                        .height(6.dp)
+                        .clip(CircleShape)
+                        .background(dotColor),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FocusRhythmCard(
+    last7DaysStudy: List<DayStudyMinutes>,
+    last28DaysFlame: List<DayFlameStatus>,
+    todayDate: LocalDate,
+) {
+    val colors = PromiseTheme.colors
+    val type = PromiseTheme.typography
+
+    PromiseInfoRow(contentPadding = PaddingValues(18.dp)) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            if (last7DaysStudy.isNotEmpty()) {
+                val maxDayMinutes = last7DaysStudy.maxOf { it.minutes }
+                val chartCeiling = maxOf(90, maxDayMinutes)
+                val activeStudyDays = last7DaysStudy.count { it.minutes > 0 }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PromiseText(
+                            text = "Last 7 days",
+                            style = type.sectionLabel,
+                            color = colors.paper,
+                        )
+                        PromiseText(
+                            text = "$activeStudyDays/7 active · 30m / 90m",
+                            style = type.meta,
+                            color = colors.textTertiary,
+                        )
+                    }
+
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(82.dp),
+                    ) {
+                        val count = last7DaysStudy.size.coerceAtLeast(1)
+                        val gapPx = 10.dp.toPx()
+                        val totalGap = gapPx * (count - 1)
+                        val barWidth = ((size.width - totalGap) / count).coerceAtLeast(8f)
+                        val radius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                        val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+
+                        // Reference threshold hairlines at 30m (Streak) and 90m (Super Streak)
+                        val y30 = size.height * (1f - (30f / chartCeiling.toFloat()).coerceIn(0f, 1f))
+                        drawLine(
+                            color = colors.violet.copy(alpha = 0.28f),
+                            start = Offset(0f, y30),
+                            end = Offset(size.width, y30),
+                            strokeWidth = 1.dp.toPx(),
+                            pathEffect = dash,
+                        )
+                        val y90 = size.height * (1f - (90f / chartCeiling.toFloat()).coerceIn(0f, 1f))
+                        drawLine(
+                            color = colors.streakOrange.copy(alpha = 0.26f),
+                            start = Offset(0f, y90),
+                            end = Offset(size.width, y90),
+                            strokeWidth = 1.dp.toPx(),
+                            pathEffect = dash,
+                        )
+
+                        last7DaysStudy.forEachIndexed { idx, day ->
+                            val left = idx * (barWidth + gapPx)
+                            // Subtle bar track
+                            drawRoundRect(
+                                color = colors.slateRaised.copy(alpha = 0.55f),
+                                topLeft = Offset(left, 0f),
+                                size = Size(barWidth, size.height),
+                                cornerRadius = radius,
+                            )
+                            if (day.minutes > 0) {
+                                val fraction = (day.minutes.toFloat() / chartCeiling.toFloat()).coerceIn(0f, 1f)
+                                val barHeight = (size.height * fraction).coerceAtLeast(8.dp.toPx())
+                                val barColor = when {
+                                    day.minutes >= 90 -> colors.streakOrange
+                                    day.minutes >= 30 -> colors.violet
+                                    else -> colors.xpBlue
+                                }
+                                drawRoundRect(
+                                    color = barColor,
+                                    topLeft = Offset(left, size.height - barHeight),
+                                    size = Size(barWidth, barHeight),
+                                    cornerRadius = radius,
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        last7DaysStudy.forEach { day ->
+                            val isToday = day.date == todayDate
+                            PromiseText(
+                                text = shortWeekdayLabel(day.date.dayOfWeek),
+                                style = type.meta.copy(textAlign = TextAlign.Center, fontSize = 11.5.sp),
+                                color = if (isToday) colors.paper else colors.textTertiary,
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (last28DaysFlame.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PromiseText(
+                            text = "28-day flame",
+                            style = type.sectionLabel,
+                            color = colors.paper,
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.violet),
+                                )
+                                PromiseText(text = "Streak", style = type.meta, color = colors.textTertiary)
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.streakOrange),
+                                )
+                                PromiseText(text = "Super", style = type.meta, color = colors.textTertiary)
+                            }
+                        }
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        last28DaysFlame.chunked(7).forEach { week ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                week.forEach { day ->
+                                    val cellColor = when (day.tier) {
+                                        DailyStreakTier.SUPER_STREAK -> colors.streakOrange
+                                        DailyStreakTier.STREAK -> colors.violet
+                                        DailyStreakTier.NONE -> colors.slateRaised
+                                    }
+                                    val isToday = day.date == todayDate
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(14.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(cellColor)
+                                            .then(
+                                                if (isToday) {
+                                                    Modifier.border(
+                                                        width = 1.2.dp,
+                                                        color = colors.paper.copy(alpha = 0.72f),
+                                                        shape = RoundedCornerShape(4.dp),
+                                                    )
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
+                                    )
+                                }
+                                repeat((7 - week.size).coerceAtLeast(0)) {
+                                    Spacer(modifier = Modifier.weight(1f).height(14.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1040,7 +1386,7 @@ private fun WeeklyQuestRowCard(
                 PromiseText(
                     text = quest.template.title,
                     style = type.title,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(8.dp))

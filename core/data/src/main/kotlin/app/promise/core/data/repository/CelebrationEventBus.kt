@@ -36,6 +36,19 @@ sealed interface PromiseCelebrationEvent {
         override val id: Long,
         val reward: ChestReward,
     ) : PromiseCelebrationEvent
+
+    data class SuperStreakReached(
+        override val id: Long,
+        val streakDays: Int,
+        val studyMinutes: Int,
+    ) : PromiseCelebrationEvent
+
+    data class RoutineMilestoneReached(
+        override val id: Long,
+        val routineTitle: String,
+        val milestoneDays: Int,
+        val xpReward: Int,
+    ) : PromiseCelebrationEvent
 }
 
 /**
@@ -80,6 +93,25 @@ class CelebrationEventBus @Inject constructor() {
         val event = PromiseCelebrationEvent.WeeklyChestOpened(
             id = seq.incrementAndGet(),
             reward = reward,
+        )
+        _queue.update { it + event }
+    }
+
+    fun enqueueSuperStreak(streakDays: Int, studyMinutes: Int) {
+        val event = PromiseCelebrationEvent.SuperStreakReached(
+            id = seq.incrementAndGet(),
+            streakDays = streakDays,
+            studyMinutes = studyMinutes,
+        )
+        _queue.update { it + event }
+    }
+
+    fun enqueueRoutineMilestone(routineTitle: String, milestoneDays: Int, xpReward: Int) {
+        val event = PromiseCelebrationEvent.RoutineMilestoneReached(
+            id = seq.incrementAndGet(),
+            routineTitle = routineTitle,
+            milestoneDays = milestoneDays,
+            xpReward = xpReward,
         )
         _queue.update { it + event }
     }

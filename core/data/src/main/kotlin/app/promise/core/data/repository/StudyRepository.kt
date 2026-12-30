@@ -15,6 +15,7 @@ import app.promise.core.data.sync.SyncCoordinator
 import app.promise.core.data.sync.SyncScheduler
 import app.promise.core.domain.model.Book
 import app.promise.core.domain.model.Chapter
+import app.promise.core.domain.model.DailyStreakTier
 import app.promise.core.domain.model.Exam
 import app.promise.core.domain.model.ExamChapterProgress
 import app.promise.core.domain.model.ExamStage
@@ -24,6 +25,7 @@ import app.promise.core.domain.model.StudySession
 import app.promise.core.domain.model.StudyTargetType
 import app.promise.core.domain.model.TaskKind
 import app.promise.core.domain.model.TaskOrigin
+import app.promise.core.domain.streak.StreakEngine
 import app.promise.core.domain.study.ExamEngine
 import app.promise.core.domain.study.ExamReadinessPulse
 import app.promise.core.domain.study.StudySessionEvaluation
@@ -35,6 +37,7 @@ import app.promise.core.domain.xp.XpReference
 import app.promise.core.domain.xp.XpSource
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
 import java.time.LocalDate
@@ -67,17 +70,30 @@ interface StudyRepository {
     fun observeHomeworks(): Flow<List<Homework>>
     fun observeExamsWithReadiness(currentLogicalDate: LocalDate): Flow<List<ExamWithReadiness>>
     fun observeStudySessionsForDate(logicalDate: LocalDate): Flow<List<StudySession>>
+    fun observeStudySessionsInRange(fromDate: LocalDate, toDateExclusive: LocalDate): Flow<List<StudySession>> =
+        flowOf(emptyList())
 
     suspend fun createBookWithChapters(title: String, colorHex: Long, chapterCount: Int): Book
+    suspend fun updateBook(bookId: String, title: String, colorHex: Long): Book? = null
+    suspend fun addChapterToBook(bookId: String, title: String): Chapter? = null
     suspend fun renameChapter(chapterId: String, newTitle: String)
+    suspend fun deleteChapter(chapterId: String) {}
     suspend fun deleteBook(bookId: String)
 
     suspend fun createHomework(bookId: String?, subjectName: String, title: String, dueDate: LocalDate?): Homework
+    suspend fun updateHomework(
+        homeworkId: String,
+        bookId: String?,
+        subjectName: String,
+        title: String,
+        dueDate: LocalDate?,
+    ): Homework? = null
     suspend fun toggleHomeworkCompletion(homeworkId: String): GamificationFeedback
     suspend fun deleteHomework(homeworkId: String): GamificationFeedback
     suspend fun pushHomeworkToToday(homeworkId: String, kind: TaskKind = TaskKind.NOISE): AddTodayTaskResult
 
     suspend fun createExam(bookId: String, title: String, examDate: LocalDate, chapterIds: List<String>): Exam
+    suspend fun updateExam(examId: String, title: String, examDate: LocalDate, chapterIds: List<String>): Exam? = null
     suspend fun toggleExamStage(examId: String, chapterId: String, stage: ExamStage): GamificationFeedback
     suspend fun pushExamStageToToday(examId: String, chapterId: String, stage: ExamStage, kind: TaskKind = TaskKind.SIGNAL): AddTodayTaskResult
     suspend fun logExamScore(examId: String, score: Int): GamificationFeedback
@@ -104,6 +120,7 @@ class DefaultStudyRepository @Inject constructor(
     private val todayRepository: TodayRepository,
     private val sideEffects: GamificationSideEffectProcessor,
     private val syncScheduler: SyncScheduler,
+    private val celebrationBus: CelebrationEventBus,
 ) : StudyRepository {
 
     override fun observeBooks(): Flow<List<Book>> =
@@ -138,6 +155,13 @@ class DefaultStudyRepository @Inject constructor(
     override fun observeStudySessionsForDate(logicalDate: LocalDate): Flow<List<StudySession>> =
         studyDao.observeSessionsForDate(logicalDate.toString()).map { list -> list.map { it.toDomain() } }
 
+    override fun observeStudySessionsInRange(
+        fromDate: LocalDate,
+        toDateExclusive: LocalDate,
+    ): Flow<List<StudySession>> =
+        studyDao.observeSessionsInDateRange(fromDate.toString(), toDateExclusive.toString())
+            .map { list -> list.map { it.toDomain() } }
+
     override suspend fun createBookWithChapters(title: String, colorHex: Long, chapterCount: Int): Book {
         val now = dayClock.nowInstant().toEpochMilli()
         val book = Book(
@@ -170,6 +194,61 @@ class DefaultStudyRepository @Inject constructor(
         return book
     }
 
+    override suspend fun updateBook(bookId: String, title: String, colorHex: Long): Book? {
+        val trimmed = title.trim()
+        require(trimmed.isNotEmpty()) { "Book title must not be blank." }
+        val now = dayClock.nowInstant().toEpochMilli()
+        val updated = transactionRunner.runInTransaction {
+            val existing = studyDao.getBookById(bookId) ?: return@runInTransaction null
+            if (existing.isDeleted) return@runInTransaction null
+            val next = existing.copy(title = trimmed, colorHex = colorHex, updatedAtEpochMs = now)
+            studyDao.upsertBook(next)
+            syncOutboxDao.enqueue(
+                SyncCoordinator.outboxUpsert(
+                    SyncCollections.BOOKS, next.id, PromiseJson.instance.encodeToString(next), now,
+                ),
+            )
+            next.toDomain()
+        }
+        if (updated != null) syncScheduler.requestImmediateSync()
+        return updated
+    }
+
+    override suspend fun addChapterToBook(bookId: String, title: String): Chapter? {
+        val trimmed = title.trim()
+        require(trimmed.isNotEmpty()) { "Chapter title must not be blank." }
+        val now = dayClock.nowInstant().toEpochMilli()
+        val created = transactionRunner.runInTransaction {
+            val book = studyDao.getBookById(bookId) ?: return@runInTransaction null
+            if (book.isDeleted) return@runInTransaction null
+            val activeChapters = studyDao.getChaptersForBook(bookId)
+            val nextIndex = (activeChapters.maxOfOrNull { it.chapterIndex } ?: 0) + 1
+            val chapter = Chapter(
+                id = UUID.randomUUID().toString(),
+                bookId = bookId,
+                index = nextIndex,
+                title = trimmed,
+            )
+            val chEntity = chapter.toEntity(now)
+            studyDao.upsertChapter(chEntity)
+            val updatedBook = book.copy(chapterCount = activeChapters.size + 1, updatedAtEpochMs = now)
+            studyDao.upsertBook(updatedBook)
+            syncOutboxDao.enqueueAll(
+                listOf(
+                    SyncCoordinator.outboxUpsert(
+                        SyncCollections.CHAPTERS, chEntity.id, PromiseJson.instance.encodeToString(chEntity), now,
+                    ),
+                    SyncCoordinator.outboxUpsert(
+                        SyncCollections.BOOKS, updatedBook.id, PromiseJson.instance.encodeToString(updatedBook), now,
+                    ),
+                ),
+            )
+            chapter
+        }
+        if (created != null) syncScheduler.requestImmediateSync()
+        return created
+    }
+
     override suspend fun renameChapter(chapterId: String, newTitle: String) {
         val now = dayClock.nowInstant().toEpochMilli()
         transactionRunner.runInTransaction {
@@ -183,6 +262,50 @@ class DefaultStudyRepository @Inject constructor(
             )
         }
         syncScheduler.requestImmediateSync()
+    }
+
+    override suspend fun deleteChapter(chapterId: String) {
+        val now = dayClock.nowInstant().toEpochMilli()
+        var deleted = false
+        transactionRunner.runInTransaction {
+            val existing = studyDao.getChapterById(chapterId) ?: return@runInTransaction
+            if (existing.isDeleted) return@runInTransaction
+            val tombstoned = existing.copy(isDeleted = true, updatedAtEpochMs = now)
+            studyDao.upsertChapter(tombstoned)
+            syncOutboxDao.enqueue(
+                SyncCoordinator.outboxUpsert(
+                    SyncCollections.CHAPTERS, tombstoned.id, PromiseJson.instance.encodeToString(tombstoned), now, isDeleted = true,
+                ),
+            )
+            studyDao.getBookById(existing.bookId)?.let { book ->
+                val remainingCount = studyDao.getChaptersForBook(book.id).size
+                val updatedBook = book.copy(chapterCount = remainingCount, updatedAtEpochMs = now)
+                studyDao.upsertBook(updatedBook)
+                syncOutboxDao.enqueue(
+                    SyncCoordinator.outboxUpsert(
+                        SyncCollections.BOOKS, updatedBook.id, PromiseJson.instance.encodeToString(updatedBook), now,
+                    ),
+                )
+            }
+            val affectedProgress = studyDao.getAllActiveExamProgress().filter { it.chapterId == chapterId }
+            if (affectedProgress.isNotEmpty()) {
+                val tombstonedProgress = affectedProgress.map { it.copy(isDeleted = true, updatedAtEpochMs = now) }
+                studyDao.upsertExamChapterProgressList(tombstonedProgress)
+                syncOutboxDao.enqueueAll(
+                    tombstonedProgress.map { p ->
+                        SyncCoordinator.outboxUpsert(
+                            SyncCollections.EXAM_CHAPTER_PROGRESS,
+                            p.documentId(),
+                            PromiseJson.instance.encodeToString(p),
+                            now,
+                            isDeleted = true,
+                        )
+                    },
+                )
+            }
+            deleted = true
+        }
+        if (deleted) syncScheduler.requestImmediateSync()
     }
 
     override suspend fun deleteBook(bookId: String) {
@@ -226,6 +349,52 @@ class DefaultStudyRepository @Inject constructor(
         }
         syncScheduler.requestImmediateSync()
         return hw
+    }
+
+    override suspend fun updateHomework(
+        homeworkId: String,
+        bookId: String?,
+        subjectName: String,
+        title: String,
+        dueDate: LocalDate?,
+    ): Homework? {
+        val trimmedTitle = title.trim()
+        val trimmedSubject = subjectName.trim()
+        require(trimmedTitle.isNotEmpty()) { "Homework title must not be blank." }
+        val now = dayClock.nowInstant().toEpochMilli()
+        val updated = transactionRunner.runInTransaction {
+            val existing = studyDao.getHomeworkById(homeworkId) ?: return@runInTransaction null
+            if (existing.isDeleted) return@runInTransaction null
+            val next = existing.copy(
+                bookId = bookId,
+                subjectName = trimmedSubject.ifEmpty { existing.subjectName },
+                title = trimmedTitle,
+                dueDate = dueDate?.toString(),
+                updatedAtEpochMs = now,
+            )
+            studyDao.upsertHomework(next)
+            syncOutboxDao.enqueue(
+                SyncCoordinator.outboxUpsert(
+                    SyncCollections.HOMEWORKS, next.id, PromiseJson.instance.encodeToString(next), now,
+                ),
+            )
+            val syncedToday = todayTaskDao.getByOriginAndSource(TaskOrigin.HOMEWORK.name, homeworkId)
+            for (todayItem in syncedToday) {
+                val renamed = todayItem.copy(
+                    title = "${next.subjectName}: ${next.title}",
+                    updatedAtEpochMs = now,
+                )
+                todayTaskDao.upsert(renamed)
+                syncOutboxDao.enqueue(
+                    SyncCoordinator.outboxUpsert(
+                        SyncCollections.TODAY_TASKS, renamed.id, PromiseJson.instance.encodeToString(renamed), now,
+                    ),
+                )
+            }
+            next.toDomain()
+        }
+        if (updated != null) syncScheduler.requestImmediateSync()
+        return updated
     }
 
     override suspend fun toggleHomeworkCompletion(homeworkId: String): GamificationFeedback {
@@ -401,6 +570,89 @@ class DefaultStudyRepository @Inject constructor(
         }
         syncScheduler.requestImmediateSync()
         return exam
+    }
+
+    override suspend fun updateExam(
+        examId: String,
+        title: String,
+        examDate: LocalDate,
+        chapterIds: List<String>,
+    ): Exam? {
+        val trimmed = title.trim()
+        require(trimmed.isNotEmpty()) { "Exam title must not be blank." }
+        val now = dayClock.nowInstant().toEpochMilli()
+        val updated = transactionRunner.runInTransaction {
+            val existing = studyDao.getExamById(examId) ?: return@runInTransaction null
+            if (existing.isDeleted) return@runInTransaction null
+            val nextExam = existing.copy(
+                title = trimmed,
+                examDate = examDate.toString(),
+                updatedAtEpochMs = now,
+            )
+            studyDao.upsertExam(nextExam)
+            syncOutboxDao.enqueue(
+                SyncCoordinator.outboxUpsert(
+                    SyncCollections.EXAMS, nextExam.id, PromiseJson.instance.encodeToString(nextExam), now,
+                ),
+            )
+
+            val desiredChapterSet = chapterIds.distinct().toSet()
+            val allExistingProgress = studyDao.getAllExamProgressIncludingDeleted()
+                .filter { it.examId == examId }
+                .associateBy { it.chapterId }
+
+            val progressToUpsert = mutableListOf<app.promise.core.data.local.entity.ExamChapterProgressEntity>()
+            val outboxItems = mutableListOf<app.promise.core.data.local.entity.SyncOutboxEntity>()
+
+            // Soft-delete removed chapters
+            for ((chId, entity) in allExistingProgress) {
+                if (chId !in desiredChapterSet && !entity.isDeleted) {
+                    val tombstoned = entity.copy(isDeleted = true, updatedAtEpochMs = now)
+                    progressToUpsert += tombstoned
+                    outboxItems += SyncCoordinator.outboxUpsert(
+                        SyncCollections.EXAM_CHAPTER_PROGRESS,
+                        tombstoned.documentId(),
+                        PromiseJson.instance.encodeToString(tombstoned),
+                        now,
+                        isDeleted = true,
+                    )
+                }
+            }
+            // Add or restore desired chapters
+            for (chId in desiredChapterSet) {
+                val existingProg = allExistingProgress[chId]
+                when {
+                    existingProg == null -> {
+                        val fresh = ExamChapterProgress(examId = examId, chapterId = chId).toEntity(now)
+                        progressToUpsert += fresh
+                        outboxItems += SyncCoordinator.outboxUpsert(
+                            SyncCollections.EXAM_CHAPTER_PROGRESS,
+                            fresh.documentId(),
+                            PromiseJson.instance.encodeToString(fresh),
+                            now,
+                        )
+                    }
+
+                    existingProg.isDeleted -> {
+                        val restored = existingProg.copy(isDeleted = false, updatedAtEpochMs = now)
+                        progressToUpsert += restored
+                        outboxItems += SyncCoordinator.outboxUpsert(
+                            SyncCollections.EXAM_CHAPTER_PROGRESS,
+                            restored.documentId(),
+                            PromiseJson.instance.encodeToString(restored),
+                            now,
+                        )
+                    }
+                }
+            }
+            if (progressToUpsert.isNotEmpty()) {
+                studyDao.upsertExamChapterProgressList(progressToUpsert)
+                syncOutboxDao.enqueueAll(outboxItems)
+            }
+            nextExam.toDomain()
+        }
+        if (updated != null) syncScheduler.requestImmediateSync()
+        return updated
     }
 
     override suspend fun toggleExamStage(
@@ -579,6 +831,7 @@ class DefaultStudyRepository @Inject constructor(
         )
 
         val feedback = transactionRunner.runInTransaction {
+            val wasSuperBefore = sideEffects.isSuperStreakActiveFor(today)
             val entity = session.toEntity(now)
             studyDao.upsertSession(entity)
             syncOutboxDao.enqueue(
@@ -588,7 +841,8 @@ class DefaultStudyRepository @Inject constructor(
             )
 
             val previousLedger = xpLedgerDao.getAll().map { it.toDomain() }
-            val activeBooster = gamificationStateDao.getState()?.toActiveBooster()
+            val stateEntity = gamificationStateDao.getState()
+            val activeBooster = stateEntity?.toActiveBooster()
             val isSuper = sideEffects.isSuperStreakActiveFor(today)
 
             val events = XpLedger.planEarn(
@@ -602,7 +856,16 @@ class DefaultStudyRepository @Inject constructor(
                 isSuperStreakActiveForDay = isSuper,
             )
 
-            sideEffects.commitEventsAndProcessSideEffects(previousLedger, events, today, now)
+            val commitFeedback = sideEffects.commitEventsAndProcessSideEffects(previousLedger, events, today, now)
+            if (!wasSuperBefore && isSuper) {
+                val studyMin = studyDao.getStudyMinutesForDate(today.toString())
+                val currentStreak = stateEntity?.currentMainStreak ?: 0
+                celebrationBus.enqueueSuperStreak(
+                    streakDays = StreakEngine.displayedMainStreak(currentStreak, DailyStreakTier.SUPER_STREAK),
+                    studyMinutes = studyMin,
+                )
+            }
+            commitFeedback
         }
 
         syncScheduler.requestImmediateSync()

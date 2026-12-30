@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import androidx.compose.runtime.staticCompositionLocalOf
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -14,6 +15,9 @@ enum class PromiseSoundCue {
     ACHIEVEMENT_UNLOCKED,
     PROJECT_CLEARED,
     WEEKLY_CHEST,
+    TIMER_COMPLETE,
+    SUPER_STREAK,
+    ROUTINE_MILESTONE,
 }
 
 interface PromiseSoundPlayer {
@@ -26,12 +30,12 @@ object NoOpPromiseSoundPlayer : PromiseSoundPlayer {
 
 /**
  * Pure Android API 26+ PCM chime synthesizer (zero external audio assets, zero crashes in JVM/muted mode).
+ * Uses a single process-wide daemon executor and generation token so rapid taps never leak threads
+ * or queue up stale chimes.
  */
 class AndroidSynthesizedSoundPlayer : PromiseSoundPlayer {
     private val sampleRate = 44_100
-    private val executor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "promise-sound-fx").apply { isDaemon = true }
-    }
+    private val playGeneration = AtomicLong(0L)
 
     override fun play(cue: PromiseSoundCue) {
         val notes = when (cue) {
@@ -40,15 +44,20 @@ class AndroidSynthesizedSoundPlayer : PromiseSoundPlayer {
             PromiseSoundCue.ACHIEVEMENT_UNLOCKED -> listOf(783.99 to 85, 987.77 to 90, 1174.66 to 150)
             PromiseSoundCue.PROJECT_CLEARED -> listOf(659.25 to 85, 830.61 to 85, 987.77 to 90, 1318.51 to 165)
             PromiseSoundCue.WEEKLY_CHEST -> listOf(587.33 to 85, 739.99 to 85, 880.0 to 90, 1174.66 to 170)
+            PromiseSoundCue.TIMER_COMPLETE -> listOf(587.33 to 110, 880.0 to 110, 1174.66 to 220)
+            PromiseSoundCue.SUPER_STREAK -> listOf(523.25 to 80, 783.99 to 85, 987.77 to 95, 1318.51 to 180)
+            PromiseSoundCue.ROUTINE_MILESTONE -> listOf(659.25 to 90, 783.99 to 90, 1046.50 to 165)
         }
+        val gen = playGeneration.incrementAndGet()
         runCatching {
-            executor.execute {
-                playNotes(notes)
+            sharedExecutor.execute {
+                if (playGeneration.get() != gen) return@execute
+                playNotes(notes, gen)
             }
         }
     }
 
-    private fun playNotes(notes: List<Pair<Double, Int>>) {
+    private fun playNotes(notes: List<Pair<Double, Int>>, generation: Long) {
         runCatching {
             val totalDurationMs = notes.sumOf { it.second }
             val pcm = synthesizePcm16(notes)
@@ -74,7 +83,10 @@ class AndroidSynthesizedSoundPlayer : PromiseSoundPlayer {
             try {
                 audioTrack.write(pcm, 0, pcm.size)
                 audioTrack.play()
-                Thread.sleep(totalDurationMs.toLong() + 40L)
+                val deadline = System.currentTimeMillis() + totalDurationMs.toLong() + 30L
+                while (System.currentTimeMillis() < deadline && playGeneration.get() == generation) {
+                    Thread.sleep(20L)
+                }
             } finally {
                 runCatching { audioTrack.stop() }
                 runCatching { audioTrack.release() }
@@ -113,6 +125,14 @@ class AndroidSynthesizedSoundPlayer : PromiseSoundPlayer {
             offset += noteSamples
         }
         return buffer
+    }
+
+    companion object {
+        val Shared: AndroidSynthesizedSoundPlayer by lazy { AndroidSynthesizedSoundPlayer() }
+
+        private val sharedExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "promise-sound-fx").apply { isDaemon = true }
+        }
     }
 }
 

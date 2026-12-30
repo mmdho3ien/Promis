@@ -81,6 +81,10 @@ abstract class DataBindingsModule {
     @Binds
     @Singleton
     abstract fun bindTestModeRepository(impl: DefaultTestModeRepository): TestModeRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindLocalAppSettingsStore(impl: app.promise.core.data.local.SharedPrefsLocalAppSettingsStore): app.promise.core.data.local.LocalAppSettingsStore
 }
 
 @Module

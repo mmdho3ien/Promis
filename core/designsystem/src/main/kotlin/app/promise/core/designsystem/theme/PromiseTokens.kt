@@ -40,7 +40,7 @@ data class PromiseColorScheme(
     val paper: Color = Color(0xFFF4F2FF),
     val paperLedge: Color = Color(0xFFDDDBE6),
     val textSecondary: Color = Color(0xFFA09FB1),
-    val textTertiary: Color = Color(0xFF646672),
+    val textTertiary: Color = Color(0xFF7D8091),
     val iconInactive: Color = Color(0xFF4F515E),
     val violet: Color = Color(0xFF9178E6),
     val violetDeep: Color = Color(0xFF1E174B),
@@ -233,6 +233,7 @@ object PromiseLayout {
     val cardGap: Dp = 10.dp
     val rowPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 16.dp)
     val minTouch: Dp = 48.dp
+    val maxContentWidth: Dp = 600.dp
 }
 
 object PromiseSpacing {
@@ -287,7 +288,7 @@ fun PromiseTheme(
     typography: PromiseTypographyScheme = PromiseTypographyScheme(),
     hapticsEnabled: Boolean = true,
     soundEffectsEnabled: Boolean = true,
-    soundPlayer: PromiseSoundPlayer = remember { AndroidSynthesizedSoundPlayer() },
+    soundPlayer: PromiseSoundPlayer = AndroidSynthesizedSoundPlayer.Shared,
     content: @Composable () -> Unit,
 ) {
     CompositionLocalProvider(
